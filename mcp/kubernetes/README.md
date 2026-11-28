@@ -83,6 +83,11 @@ itself has **no direct ingress** (`ingress.enabled` stays at the chart default,
 
 ## Changing the chart
 
+The current revision belongs to the sanitized `home-k8s-helm` history. Its chart
+subtree is identical to the previous `05caeb03be49a8f5df8237e032ca20133d13164d`
+revision; this pin change preserves the deployed chart while allowing the old
+repository references to be removed.
+
 The chart lives in `home-k8s-helm` (`arbuzov/mcp/kubernetes`). Because
 `targetRevision` here is a **pinned commit SHA**, shipping a chart change is two
 steps: (1) commit + push it to `home-k8s-helm`'s default branch (`master`), then

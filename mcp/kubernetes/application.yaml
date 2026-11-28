@@ -9,7 +9,7 @@ spec:
   project: mcp
   source:
     repoURL: git@github.com:Arbuzov/home-k8s-helm.git
-    targetRevision: 05caeb03be49a8f5df8237e032ca20133d13164d
+    targetRevision: 5fa78970a30733c0d2bc8a7ac9ff9218f4d6d082
     path: arbuzov/mcp/kubernetes
     helm:
       values: |
