@@ -16,7 +16,7 @@ everything under `mcp/` automatically.
 | [`ignis/applicationset.yaml`](ignis/applicationset.yaml) | `ApplicationSet` | One Ignis per family member, over that member's note volume (see its [`README`](ignis/README.md)) |
 
 Services: `atlassian` (Jira + Confluence), `basic-memory`, `gitlab`, `grafana`,
-`graphiti`, `homeassistant`, `kubernetes`, `mcpo`. Each has its own `README.md`
+`graphiti`, `homeassistant`, `kubernetes`, `mcpo`, [`yandex-direct`](yandex-direct/README.md). Each has its own `README.md`
 for the out-of-band Secrets it expects.
 
 Two members are not servers: [`mcp-gateway/`](mcp-gateway/) is the shared Ingress
