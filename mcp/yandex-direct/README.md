@@ -17,7 +17,10 @@ worker-3 placement, authenticated Ingress, StorageClass and existing claim name.
 The dedicated Ingress uses the existing `mcp-basic-auth` Secret in `mcp`.
 TLS terminates at the router, as for the other paths on this host. The bridge
 serves `/mcp/yandex-direct` directly, so no path rewrite or router change is needed.
-It connects directly to this server; it is not registered in LiteLLM.
+It connects directly to this server. LiteLLM also registers it as `yandex_direct`
+using the in-cluster URL, and exposes its tools at
+`https://litellm.whitediver.keenetic.link/mcp/yandex_direct` with LiteLLM
+authentication. See the [LiteLLM configuration](../../ai/litellm/README.md#mcp-gateway).
 
 This is a personal, single-account installation. Every authorized client shares
 the same stored Yandex account. The server exposes the upstream read and write

@@ -413,7 +413,7 @@ Two details that are easy to get wrong:
 - **`http://`, not `socks5://`.** xray's `:1080` answers HTTP `CONNECT`, and
   this image ships no `socksio`, so a `socks5://` URL raises `ImportError` at
   import time.
-- **Only `HTTPS_PROXY`, never `HTTP_PROXY`.** All six `mcp_servers` below are
+- **Only `HTTPS_PROXY`, never `HTTP_PROXY`.** The `mcp_servers` below are
   plain `http://` cluster URLs and must stay direct. `NO_PROXY` additionally exempts
   cluster DNS suffixes, the Postgres endpoint, and the two Copilot API hosts
   (`api.githubcopilot.com`, `api.github.com`) — Copilot is reachable directly
@@ -437,6 +437,12 @@ tools through its own MCP gateway at `/mcp`:
 | `basic_memory` | `http://basic-memory-router.mcp.svc.cluster.local:8000/mcp` |
 | `kubernetes` | `http://mcp-kubernetes.mcp.svc.cluster.local:8080/mcp` |
 | `grafana` | `http://grafana-mcp.mcp.svc.cluster.local:8000/mcp` |
+| `yandex_direct` | `http://mcp-yandex-direct.mcp.svc.cluster.local:8000/mcp/yandex-direct` |
+
+`yandex_direct` serves the personal [Yandex Direct MCP](../../mcp/yandex-direct/README.md).
+It exposes the upstream tools, including account connection, before a Yandex
+token is present. Its stored Yandex account is shared by authorized clients.
+The direct authenticated endpoint remains available separately from LiteLLM.
 
 `basic_memory` does not point at one instance. It sends the caller's own
 `X-BM-Token: ${BM_TOKEN}` (a `scope: user` env var, filled by each user in the UI

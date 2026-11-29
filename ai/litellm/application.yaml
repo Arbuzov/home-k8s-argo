@@ -120,6 +120,11 @@ spec:
                 transport: "http"
                 description: "Grafana (local homelab)"
                 allow_all_keys: true
+              yandex_direct:
+                url: "http://mcp-yandex-direct.mcp.svc.cluster.local:8000/mcp/yandex-direct"
+                transport: "http"
+                description: "Yandex Direct advertising account (personal)"
+                allow_all_keys: true
           volumes:
             - name: copilot-access
               secret:
