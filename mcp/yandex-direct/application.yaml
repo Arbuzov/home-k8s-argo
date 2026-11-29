@@ -8,190 +8,41 @@ metadata:
 spec:
   project: mcp
   source:
-    repoURL: https://bjw-s-labs.github.io/helm-charts
-    chart: app-template
-    targetRevision: 5.3.0
+    repoURL: git@github.com:Arbuzov/home-k8s-helm.git
+    targetRevision: master
+    path: arbuzov/mcp/yandex-direct
     helm:
       values: |
-        controllers:
-          main:
-            type: deployment
-            replicas: 1
-            strategy: Recreate
-            pod:
-              automountServiceAccountToken: false
-              nodeSelector:
-                kubernetes.io/hostname: kube-worker-3
-              securityContext:
-                runAsNonRoot: true
-                runAsUser: 1000
-                runAsGroup: 1000
-                fsGroup: 1000
-                fsGroupChangePolicy: OnRootMismatch
-                seccompProfile:
-                  type: RuntimeDefault
-            initContainers:
-              packages:
-                image:
-                  repository: docker.io/library/node
-                  tag: 24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
-                command:
-                  - npm
-                args:
-                  - install
-                  - --prefix
-                  - /opt/mcp
-                  - --omit=dev
-                  - --ignore-scripts
-                  - --no-audit
-                  - --no-fund
-                  - --loglevel=warn
-                  - mcp-yandex-direct@1.14.0
-                  - supergateway@4.3.1
-                env:
-                  NPM_CONFIG_CACHE: /tmp/npm
-                securityContext:
-                  allowPrivilegeEscalation: false
-                  readOnlyRootFilesystem: true
-                  capabilities:
-                    drop:
-                      - ALL
-                resources:
-                  requests:
-                    cpu: 100m
-                    memory: 128Mi
-                  limits:
-                    cpu: "1"
-                    memory: 512Mi
-            containers:
-              app:
-                image:
-                  repository: docker.io/library/node
-                  tag: 24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
-                command:
-                  - node
-                  - /opt/mcp/node_modules/supergateway/dist/index.js
-                args:
-                  - --stdio
-                  - node /opt/mcp/node_modules/mcp-yandex-direct/dist/index.js
-                  - --outputTransport
-                  - streamableHttp
-                  - --stateful
-                  - --sessionTimeout
-                  - "1800000"
-                  - --streamableHttpPath
-                  - /mcp/yandex-direct
-                  - --host
-                  - 0.0.0.0
-                  - --port
-                  - "8000"
-                  - --healthEndpoint
-                  - /healthz
-                  - --healthCheck
-                  - server
-                  - --logLevel
-                  - none
-                env:
-                  NODE_ENV: production
-                  XDG_CONFIG_HOME: /data
-                  ASKADS_TELEMETRY: "0"
-                ports:
-                  - name: http
-                    containerPort: 8000
-                securityContext:
-                  allowPrivilegeEscalation: false
-                  readOnlyRootFilesystem: true
-                  capabilities:
-                    drop:
-                      - ALL
-                resources:
-                  requests:
-                    cpu: 25m
-                    memory: 128Mi
-                  limits:
-                    cpu: "1"
-                    memory: 512Mi
-                probes:
-                  startup:
-                    enabled: true
-                    custom: true
-                    spec:
-                      httpGet:
-                        path: /healthz
-                        port: http
-                      timeoutSeconds: 15
-                      periodSeconds: 10
-                      failureThreshold: 18
-                  readiness:
-                    enabled: true
-                    custom: true
-                    spec:
-                      httpGet:
-                        path: /healthz
-                        port: http
-                      timeoutSeconds: 15
-                      periodSeconds: 30
-                  liveness:
-                    enabled: true
-                    custom: true
-                    spec:
-                      httpGet:
-                        path: /healthz
-                        port: http
-                      timeoutSeconds: 15
-                      periodSeconds: 60
-        service:
-          main:
-            controller: main
-            ports:
-              http:
-                port: 8000
-        ingress:
-          main:
-            className: nginx
-            annotations:
-              nginx.ingress.kubernetes.io/auth-type: basic
-              nginx.ingress.kubernetes.io/auth-secret: mcp-basic-auth
-              nginx.ingress.kubernetes.io/auth-realm: Authentication Required
-              nginx.ingress.kubernetes.io/ssl-redirect: "false"
-              nginx.ingress.kubernetes.io/proxy-buffering: "off"
-              nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
-              nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
-            hosts:
+        app-template:
+          controllers:
+            main:
+              pod:
+                nodeSelector:
+                  kubernetes.io/hostname: kube-worker-3
+          ingress:
+            main:
+              enabled: true
+              className: nginx
+              annotations:
+                nginx.ingress.kubernetes.io/auth-type: basic
+                nginx.ingress.kubernetes.io/auth-secret: mcp-basic-auth
+                nginx.ingress.kubernetes.io/auth-realm: Authentication Required
+                nginx.ingress.kubernetes.io/ssl-redirect: 'false'
+                nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+                nginx.ingress.kubernetes.io/proxy-read-timeout: '600'
+                nginx.ingress.kubernetes.io/proxy-send-timeout: '600'
+              hosts:
               - host: dev.whitediver.keenetic.link
                 paths:
-                  - path: /mcp/yandex-direct
-                    pathType: Prefix
-                    service:
-                      identifier: main
-                      port: http
-        persistence:
-          packages:
-            type: emptyDir
-            advancedMounts:
-              main:
-                packages:
-                  - path: /opt/mcp
-                app:
-                  - path: /opt/mcp
-                    readOnly: true
-          tmp:
-            type: emptyDir
-            globalMounts:
-              - path: /tmp
-          credentials:
-            type: persistentVolumeClaim
-            forceRename: mcp-yandex-direct-credentials
-            storageClass: local-ssd
-            accessMode: ReadWriteOnce
-            size: 1Gi
-            retain: true
-            annotations:
-              argocd.argoproj.io/sync-options: Prune=false,Delete=false
-            advancedMounts:
-              main:
-                app:
-                  - path: /data
+                - path: /mcp/yandex-direct
+                  pathType: Prefix
+                  service:
+                    identifier: main
+                    port: http
+          persistence:
+            credentials:
+              forceRename: mcp-yandex-direct-credentials
+              storageClass: local-ssd
   destination:
     server: https://kubernetes.default.svc
     namespace: mcp

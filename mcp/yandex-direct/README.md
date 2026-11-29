@@ -4,6 +4,11 @@
 served over Streamable HTTP by
 [Supergateway](https://github.com/supercorp-ai/supergateway) 4.3.1.
 
+The deployment chart lives in
+[`home-k8s-helm/arbuzov/mcp/yandex-direct`](https://github.com/Arbuzov/home-k8s-helm/tree/master/arbuzov/mcp/yandex-direct).
+This directory holds its Argo CD Application and home-cluster overrides: the
+worker-3 placement, authenticated Ingress, StorageClass and existing claim name.
+
 ## Endpoints and access
 
 - Public: `https://dev.whitediver.keenetic.link/mcp/yandex-direct`
@@ -56,9 +61,15 @@ therefore detect an unusable stdio server as well as a failed HTTP listener.
 ## GitOps
 
 The existing `mcp` app-of-apps discovers `application.yaml` automatically after
-it reaches `main`; no bootstrap edit is required. The existing `mcp` AppProject
-already permits the bjw-s chart repository. The chart is pinned to app-template
-5.3.0.
+it reaches `main`; no bootstrap edit is required. The Application reads chart
+`mcp-yandex-direct` 0.1.0 from the private `home-k8s-helm` repository's `master`
+branch at `arbuzov/mcp/yandex-direct`. The existing `mcp` AppProject permits its
+SSH repository URL, and Argo CD already has access through the shared repository
+credential. The chart bundles app-template 5.3.0 with a lock file.
+
+The move from an inline app-template deployment preserves the rendered resource
+names, deployment selector and credential claim. The deployment definition is
+owned by the Helm repository; this repository keeps the cluster-specific values.
 
 Only `mcp-basic-auth` must already exist. Account authorization is a separate
 interactive step after deployment. Restarting the pod preserves completed
