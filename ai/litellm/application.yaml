@@ -61,6 +61,8 @@ spec:
           proxy_config:
             model_list:
               - model_name: "nvidia_nim/*"
+                model_info:
+                  discoverable: false
                 litellm_params:
                   model: "nvidia_nim/*"
                   api_key: os.environ/NVIDIA_NIM_API_KEY
