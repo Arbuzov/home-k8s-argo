@@ -314,10 +314,18 @@ one **NVIDIA NIM wildcard**:
 ```yaml
         model_list:
           - model_name: "nvidia_nim/*"
+            model_info:
+              discoverable: false
             litellm_params:
               model: "nvidia_nim/*"
               api_key: os.environ/NVIDIA_NIM_API_KEY
 ```
+
+`discoverable: false` hides wildcard-expanded NVIDIA names from regular API key
+listings. LiteLLM can advertise stale built-in names that are absent from the
+account's NVIDIA catalog; the NIM sync instead registers explicit catalog entries
+that pass its checks. The wildcard still routes explicit `nvidia_nim/<id>` requests
+under the existing key permissions. Proxy admins still see the full inventory.
 
 The `*` passes every NVIDIA NIM model through without enumerating them —
 call any of them as `nvidia_nim/<model>` (e.g.
