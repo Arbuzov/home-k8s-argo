@@ -10,7 +10,7 @@ spec:
   source:
     repoURL: https://open-telemetry.github.io/opentelemetry-helm-charts
     chart: opentelemetry-collector
-    targetRevision: 0.183.2
+    targetRevision: 0.184.1
     helm:
       values: |
         mode: deployment
@@ -98,8 +98,8 @@ spec:
           exporters:
             prometheus:
               endpoint: 0.0.0.0:8889
-              resource_to_telemetry_conversion:
-                enabled: true
+              resource_constant_labels:
+                included: ["*"]
               enable_open_metrics: false
               metric_expiration: 24h
 
