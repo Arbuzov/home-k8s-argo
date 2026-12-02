@@ -53,9 +53,9 @@ cd C:\Users\info\Documents\git\claude-observability
 2. **Имена метрик.** Без Prometheus-naming приезжает `claude_code.token.usage`
    в dot-нотации. PromQL-запросы дашборда её не видят.
 
-3. **`resource_to_telemetry_conversion`.** Выключено по умолчанию. Без него
-   атрибуты ресурса не становятся лейблами, и вся панель «Attribution»
-   схлопывается в одну колонку.
+3. **`resource_constant_labels`.** Начиная с Collector 0.166.0,
+   `included: ["*"]` заменяет `resource_to_telemetry_conversion`: атрибуты
+   ресурса остаются лейблами рядов для панели «Attribution».
 
 Плюс ограничение самого Claude Code: `OTEL_*` **не наследуются
 субпроцессами** — хуки, MCP-серверы и Bash свою телеметрию не отдают. Это не
@@ -88,12 +88,13 @@ cd C:\Users\info\Documents\git\claude-observability
 `jaeger`/`zipkin`/`prometheus` и пайплайны `traces`/`logs` занулены по той же
 причине.
 
-## `attributes/scrub` — `user.email` удаляется
+## `attributes/scrub` — удаление `user.email` из точек метрик
 
 При OAuth-логине Claude Code кладёт `user.email` в атрибуты. Пользователь один,
 поэтому как лейбл он бесполезен, а PII в TSDB — лишний. Процессор
-`attributes/scrub` удаляет ключ до экспорта; он стоит в пайплайне между
-`memory_limiter` и `batch`, то есть до того, как что-либо уедет в Prometheus.
+`attributes/scrub` удаляет ключ из атрибутов точек метрик, но не из
+атрибутов ресурса. Если ключ приходит на уровне ресурса, он всё ещё
+может попасть в Prometheus. Фильтрация ресурсов требует отдельной настройки.
 
 ## Ingress — путь на общем `dev.*`, а не свой хост
 
