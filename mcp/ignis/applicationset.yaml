@@ -13,6 +13,13 @@ spec:
           - name: ignis
             vault: basic-memory-data-local
             host: notes.whitediver.keenetic.link
+            memoryRequest: 256Mi
+            cpuRequest: 100m
+          - name: ignis-eugenia
+            vault: basic-memory-eugenia-data-local
+            host: notes-eugenia.whitediver.keenetic.link
+            memoryRequest: 96Mi
+            cpuRequest: 50m
   syncPolicy:
     preserveResourcesOnDeletion: true
   template:
@@ -54,8 +61,8 @@ spec:
                         containerPort: 8080
                     resources:
                       requests:
-                        memory: 256Mi
-                        cpu: 100m
+                        memory: {{ .memoryRequest }}
+                        cpu: {{ .cpuRequest }}
                       limits:
                         memory: 1Gi
                         cpu: 1000m
