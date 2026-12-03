@@ -11,11 +11,13 @@ spec:
     - list:
         elements:
           - name: ignis
+            replicas: 1
             vault: basic-memory-data-local
             host: notes.whitediver.keenetic.link
             memoryRequest: 256Mi
             cpuRequest: 100m
           - name: ignis-eugenia
+            replicas: 0
             vault: basic-memory-eugenia-data-local
             host: notes-eugenia.whitediver.keenetic.link
             memoryRequest: 96Mi
@@ -36,7 +38,7 @@ spec:
             controllers:
               ignis:
                 type: deployment
-                replicas: 1
+                replicas: {{ .replicas }}
                 strategy: Recreate
                 pod:
                   nodeSelector:
