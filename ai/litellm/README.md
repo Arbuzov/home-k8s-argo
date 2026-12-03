@@ -434,7 +434,7 @@ which `https://`-only proxying leaves direct.
 ## MCP gateway
 
 `proxy_config.mcp_servers` in [`application.yaml`](application.yaml) registers the
-MCP servers from the [`mcp`](../../mcp/) namespace so LiteLLM re-exposes their
+upstream MCP servers so LiteLLM re-exposes their
 tools through its own MCP gateway at `/mcp`:
 
 | Name | In-cluster URL |
@@ -445,7 +445,18 @@ tools through its own MCP gateway at `/mcp`:
 | `basic_memory` | `http://basic-memory-router.mcp.svc.cluster.local:8000/mcp` |
 | `kubernetes` | `http://mcp-kubernetes.mcp.svc.cluster.local:8080/mcp` |
 | `grafana` | `http://grafana-mcp.mcp.svc.cluster.local:8000/mcp` |
+| `home_assistant` | `http://192.168.99.89/api/mcp` |
 | `yandex_direct` | `http://mcp-yandex-direct.mcp.svc.cluster.local:8000/mcp/yandex-direct` |
+
+`home_assistant` connects directly to the native MCP integration on the separate
+Home Assistant host, using Streamable HTTP on port 80. It does not require the
+held-back `mcp/homeassistant` deployment or the MCPO OpenAPI bridge. Its existing
+Home Assistant bearer token is stored as `HOME_ASSISTANT_TOKEN` in the out-of-band
+`litellm-env-secret`; `auth_value: os.environ/HOME_ASSISTANT_TOKEN` resolves it at
+startup. Add that key before syncing this Application. As with the other shared
+home services, `allow_all_keys: true` grants authenticated LiteLLM keys access to
+the tools exposed by Home Assistant. The scoped gateway endpoint is
+`https://litellm.whitediver.keenetic.link/mcp/home_assistant`.
 
 `yandex_direct` serves the personal [Yandex Direct MCP](../../mcp/yandex-direct/README.md).
 It exposes the upstream tools, including account connection, before a Yandex

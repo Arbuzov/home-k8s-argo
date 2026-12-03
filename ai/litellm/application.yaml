@@ -122,6 +122,13 @@ spec:
                 transport: "http"
                 description: "Grafana (local homelab)"
                 allow_all_keys: true
+              home_assistant:
+                url: "http://192.168.99.89/api/mcp"
+                transport: "http"
+                auth_type: "bearer_token"
+                auth_value: "os.environ/HOME_ASSISTANT_TOKEN"
+                description: "Home Assistant (home) - device control and live state"
+                allow_all_keys: true
               yandex_direct:
                 url: "http://mcp-yandex-direct.mcp.svc.cluster.local:8000/mcp/yandex-direct"
                 transport: "http"
