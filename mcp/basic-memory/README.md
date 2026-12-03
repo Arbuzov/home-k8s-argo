@@ -8,17 +8,16 @@ MCP server, which routes each user to their own instance (see
 [Per-user routing behind litellm](#per-user-routing-behind-litellm)). There is no
 ingress: since 2026-11-08 the only way in is
 `https://litellm.whitediver.keenetic.link/basic_memory/mcp`.
-The markdown note tree is SMB-backed; the SQLite index and the FastEmbed model
-cache live on a separate `local-path` volume (see below).
+Each markdown note tree lives on its own `local-ssd` volume; the SQLite index
+and FastEmbed model cache live on a separate `local-path` volume.
 
-The `nodeSelector` pins `kube-worker-3` (moved off the CPU-saturated
-`kube-master` control-plane node; the PVC is SMB/network storage, so
-relocating is data-safe).
+The `nodeSelector` pins `kube-worker-3`, where the local note and index
+volumes reside. Basic Memory and its Ignis instance must stay on that node.
 
 Deployed as an `ApplicationSet` (`applicationset.yaml`): one Application per
 list element, each with its own pod, Service and note volume, so
-every family member gets an independent note space. Today the list holds only
-the original instance, `basic-memory`.
+every family member gets an independent note space. The list holds the original
+instance, `basic-memory`, and Evgenia's `basic-memory-eugenia`.
 
 This file holds the rationale that, by repo convention, must **not** live as
 comments inside `applicationset.yaml` (see the root `CLAUDE.md`).
@@ -43,8 +42,9 @@ notes would seem to be gone.
 
 ### Adding a family member
 
-1. Add `- name: basic-memory-<member>` to `generators[0].list.elements`. Use lowercase
-   letters, digits and `-` only: the name becomes a DNS label and a PVC name.
+1. Add an element with `name: basic-memory-<member>`, `memoryRequest` and
+   `cpuRequest` to `generators[0].list.elements`. Use lowercase letters, digits
+   and `-` only in the name: it becomes a DNS label and a PVC name.
 2. Give the member a routing token: add a line to the router's token Secret and
    restart the router (see [Per-user routing](#per-user-routing-behind-litellm)).
    The member stores the same token once in the litellm UI. Their
@@ -60,9 +60,15 @@ because everyone should reach it. It gets its own litellm server instead,
 `basic_memory_home` → `http://basic-memory-home.mcp.svc.cluster.local:8000/mcp/basic-memory-home`,
 so its tools are `basic_memory_home-bm_*` next to the personal `basic_memory-bm_*`.
 
-The new PVC lands in its own share folder
-(`//192.168.99.44/smb-csi/pvc-mcp-basic-memory-<member>-data-smb`): `subDir` is
-derived from the PVC name.
+The new note PVC is `<name>-data-local` on worker-3 NVMe. New instances do not
+use the retained legacy SMB StorageClass.
+
+Evgenia's empty instance starts with requests of 256 MiB and 100m CPU; the
+original retains 1536 MiB and 500m. Together with Ignis's 96 MiB request this
+fits the 380 MiB of unallocated memory requests measured on worker-3 before
+deployment. Both Basic Memory instances retain the 2 GiB memory limit. These
+requests are scheduling reservations, not measured usage; check actual use
+after initial indexing and increase the reservations as capacity allows.
 
 ## Per-user routing behind litellm
 

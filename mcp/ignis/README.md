@@ -9,6 +9,9 @@ Deployed as an `ApplicationSet` (`applicationset.yaml`): one Ignis per family me
 over that member's [basic-memory](../basic-memory/README.md) note volume. The original
 instance is `ignis`: a single replica on `kube-worker-3` at `notes.whitediver.keenetic.link`,
 behind Google login through the shared [`oauth2-proxy`](../oauth2-proxy/).
+Evgenia's instance is `ignis-eugenia` at
+`notes-eugenia.whitediver.keenetic.link`, mounting
+`basic-memory-eugenia-data-local` and its own `ignis-eugenia-state-ssd` cache.
 
 Ignis is a shim that reimplements the Electron APIs Obsidian uses; the image ships **no**
 Obsidian code — it downloads Obsidian from the official release on first start (see
@@ -19,7 +22,7 @@ inside `applicationset.yaml` (see the root [`CLAUDE.md`](../../CLAUDE.md)).
 
 ## One Ignis per list element
 
-Each element sets three fields explicitly, so the link to a basic-memory instance is visible
+Each element sets its fields explicitly, so the link to a basic-memory instance is visible
 rather than derived:
 
 | field | original instance | used for |
@@ -27,6 +30,8 @@ rather than derived:
 | `name` | `ignis` | Application, release, Deployment, Service, Ingress; cache PVC `<name>-state-ssd` |
 | `vault` | `basic-memory-data-local` | `existingClaim` of the note volume; must be the `<basic-memory name>-data-local` of the same member |
 | `host` | `notes.whitediver.keenetic.link` | Ingress host and `WS_ORIGINS` |
+| `memoryRequest` | `256Mi` | container memory request |
+| `cpuRequest` | `100m` | container CPU request |
 
 **Never rename `name` of an existing element.** The cache PVC would start empty (one slow
 start), and the old Application would be orphaned rather than deleted: the ApplicationSet runs
@@ -37,9 +42,11 @@ either way, because it is only referenced.
 
 Do this after the member's basic-memory element exists, because its PVC must already be there:
 
-1. Add an element, for example `{name: ignis-<member>, vault: basic-memory-<member>-data-local,
-   host: notes-<member>.whitediver.keenetic.link}`.
-2. Add the host to the router's `ip http proxy` table (see [below](#notes-needs-a-router-entry--the-ingress-alone-is-not-enough)).
+1. Add an element with `name: ignis-<member>`,
+   `vault: basic-memory-<member>-data-local`,
+   `host: notes-<member>.whitediver.keenetic.link`, `memoryRequest` and `cpuRequest`.
+2. Verify that [keenetic-operator](../../networking/keenetic-operator/README.md)
+   publishes the new Ingress host to the router's DNS and `ip http proxy` table.
 3. Add the member's Google account to `restricted_access` in
    [`oauth2-proxy`](../oauth2-proxy/application.yaml), or the login is refused.
 
@@ -53,8 +60,10 @@ example a sidecar in that Ignis pod with its own authenticated-emails list, cook
 registered Google redirect URI.
 
 Every pair of instances for one member must share a node: the note PVC is `ReadWriteOnce`
-(see [the node pin](#why-the-node-pin-has-to-match-basic-memorys)). Each pair requests about
-1.3 GiB on `kube-worker-3` (basic-memory 1 GiB, Ignis 256 MiB).
+(see [the node pin](#why-the-node-pin-has-to-match-basic-memorys)). Evgenia's Ignis
+starts at 96 MiB and 50m CPU; the original retains 256 MiB and 100m. Her pair
+reserves 352 MiB on worker-3. Check actual memory use after startup; the Ignis
+memory limit remains 1 GiB.
 
 ## Why it lives under `mcp/`, though it is not an MCP server
 
