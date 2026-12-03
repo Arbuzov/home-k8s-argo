@@ -127,6 +127,45 @@ spec:
                 transport: "http"
                 description: "Yandex Direct advertising account (personal)"
                 allow_all_keys: true
+              lenta:
+                url: "https://mcp.lenta.com/mcp"
+                transport: "http"
+                auth_type: "none"
+                description: "Lenta official MCP - public catalog and cart links"
+                allow_all_keys: true
+                allowed_tools:
+                  - storefront_categories
+                  - storefront_product_details
+                  - storefront_products_search
+                  - storefront_resolve_store
+                  - storefront_stores_list
+                  - storefront_cart_link_create
+              vkusvill:
+                url: "https://mcp.vkusvill.ru/mcp"
+                transport: "http"
+                auth_type: "none"
+                description: "VkusVill official MCP - public catalog and cart links"
+                allow_all_keys: true
+                allowed_tools:
+                  - vkusvill_shops
+                  - vkusvill_products_search
+                  - vkusvill_product_details
+                  - vkusvill_product_barcode
+                  - vkusvill_product_analogs
+                  - vkusvill_cart_link_create
+                  - vkusvill_products_discount
+                  - vkusvill_recipes
+              samokat:
+                url: "https://ai.samokat.ru/mcp"
+                transport: "http"
+                description: "Samokat official MCP - per-user OAuth, catalog scope"
+                auth_type: "oauth2"
+                oauth2_flow: "authorization_code"
+                authorization_url: "https://auth.samokat.ru/oauth2/authorize"
+                token_url: "https://auth.samokat.ru/oauth2/token"
+                scopes:
+                  - "mcp.samokat.showcase:view"
+                allow_all_keys: false
           volumes:
             - name: copilot-access
               secret:
