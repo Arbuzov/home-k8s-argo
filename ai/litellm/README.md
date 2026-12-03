@@ -437,7 +437,7 @@ which `https://`-only proxying leaves direct.
 upstream MCP servers so LiteLLM re-exposes their
 tools through its own MCP gateway at `/mcp`:
 
-| Name | In-cluster URL |
+| Name | Upstream URL |
 | --- | --- |
 | `jira` | `http://mcp-atlassian-jira.mcp.svc.cluster.local:8000/mcp/jira` |
 | `confluence` | `http://mcp-atlassian-confluence.mcp.svc.cluster.local:8000/mcp/confluence` |
