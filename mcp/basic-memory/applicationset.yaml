@@ -11,9 +11,11 @@ spec:
     - list:
         elements:
           - name: basic-memory
+            replicas: 1
             memoryRequest: 1536Mi
             cpuRequest: 500m
           - name: basic-memory-eugenia
+            replicas: 0
             memoryRequest: 256Mi
             cpuRequest: 100m
   syncPolicy:
@@ -32,7 +34,7 @@ spec:
             controllers:
               basic-memory:
                 type: deployment
-                replicas: 1
+                replicas: {{ .replicas }}
                 pod:
                   nodeSelector:
                     kubernetes.io/hostname: kube-worker-3

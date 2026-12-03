@@ -12,6 +12,8 @@ behind Google login through the shared [`oauth2-proxy`](../oauth2-proxy/).
 Evgenia's instance is `ignis-eugenia` at
 `notes-eugenia.whitediver.keenetic.link`, mounting
 `basic-memory-eugenia-data-local` and its own `ignis-eugenia-state-ssd` cache.
+It is stopped with `replicas: 0` in its list element; setting that element to
+`replicas: 1` starts it again without deleting the vault or cache PVCs.
 
 Ignis is a shim that reimplements the Electron APIs Obsidian uses; the image ships **no**
 Obsidian code — it downloads Obsidian from the official release on first start (see
@@ -30,6 +32,7 @@ rather than derived:
 | `name` | `ignis` | Application, release, Deployment, Service, Ingress; cache PVC `<name>-state-ssd` |
 | `vault` | `basic-memory-data-local` | `existingClaim` of the note volume; must be the `<basic-memory name>-data-local` of the same member |
 | `host` | `notes.whitediver.keenetic.link` | Ingress host and `WS_ORIGINS` |
+| `replicas` | `1` | set to `0` to stop one instance while keeping its volumes |
 | `memoryRequest` | `256Mi` | container memory request |
 | `cpuRequest` | `100m` | container CPU request |
 
@@ -44,7 +47,7 @@ Do this after the member's basic-memory element exists, because its PVC must alr
 
 1. Add an element with `name: ignis-<member>`,
    `vault: basic-memory-<member>-data-local`,
-   `host: notes-<member>.whitediver.keenetic.link`, `memoryRequest` and `cpuRequest`.
+   `host: notes-<member>.whitediver.keenetic.link`, `replicas`, `memoryRequest` and `cpuRequest`.
 2. Verify that [keenetic-operator](../../networking/keenetic-operator/README.md)
    publishes the new Ingress host to the router's DNS and `ip http proxy` table.
 3. Add the member's Google account to `restricted_access` in
