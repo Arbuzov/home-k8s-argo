@@ -9,9 +9,8 @@ The service independently verifies the browser's Google cookie with oauth2-proxy
 then selects the avatar using the email in the **auth response**. Client identity
 headers are ignored. Failed auth denies access; an authenticated but unmapped
 account receives 403, never another person's photo. Browser cookies and Authorization
-are stripped before contacting the image host. HTTPS certificates are verified,
-with a verification depth of 3 to accommodate the image hosts' certificate chains
-(nginx's default depth of 1 failed against the current GitHub chain in testing).
+are stripped before contacting the image host. HTTPS certificates are verified
+with a verification depth of 3.
 Authentication is enforced in this service. The image Ingress does not redirect to
 Google on expiry: it returns 401 instead of an HTML login page. Homepage's root
 Ingress continues to handle the normal interactive Google login.
@@ -24,9 +23,8 @@ key contains quoted nginx map entries:
 ```
 
 Only the operator controls these URLs. Use confirmed accounts and trusted HTTPS
-image hosts. Serge retains his current GitHub avatar. Evgenia's URL was read from
-her Google Contacts entry with source type `PROFILE`, following the user's choice
-of her Google-account avatar. The photo URL stays outside this public repository.
+image hosts. Both accounts use their Google profile avatars, as requested.
+The photo URLs stay outside this public repository.
 Refresh this mapping when the Google photo changes; this does not continuously
 synchronize Google profile changes. Restart `homepage-profile` after a Secret change.
 Chart 5.3.0 checksums ConfigMap changes, which roll the Deployment automatically.

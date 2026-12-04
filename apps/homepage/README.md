@@ -7,8 +7,8 @@
 
 The logo widget loads `/profile/avatar` from the current origin. The
 [profile service](../../mcp/homepage-profile/README.md) selects the image from the
-verified Google session: Serge keeps his GitHub avatar and Evgenia sees her Google
-profile photo. This uses one Homepage instance and one public hostname; all other
+verified Google session: Serge and Evgenia each see their own Google profile
+photo. This uses one Homepage instance and one public hostname; all other
 dashboard settings remain shared. Image responses are private and not cached.
 
 ## Version pinning
