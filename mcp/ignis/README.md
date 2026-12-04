@@ -7,10 +7,11 @@ running as a real web app in the browser, pointed at the **basic-memory note tre
 vault can be read (and edited) from a phone or laptop without a desktop Obsidian install.
 Deployed as an `ApplicationSet` (`applicationset.yaml`): one Ignis per family member, each
 over that member's [basic-memory](../basic-memory/README.md) note volume. The original
-instance is `ignis`: a single replica on `kube-worker-3` at `notes.whitediver.keenetic.link`,
-behind Google login through the shared [`oauth2-proxy`](../oauth2-proxy/).
-Evgenia's instance is `ignis-eugenia` at
-`notes-eugenia.whitediver.keenetic.link`, mounting
+instance is `ignis`: a single replica on `kube-worker-3`.
+Everyone opens **https://notes.whitediver.keenetic.link**. The
+[`ignis-router`](application-router.yaml) checks the Google session with the shared
+[`oauth2-proxy`](../oauth2-proxy/) and selects the account's backend.
+Evgenia's backend is `ignis-eugenia`, mounting
 `basic-memory-eugenia-data-local` and its own `ignis-eugenia-state-ssd` cache.
 Set `replicas: 0` in its list element to stop it and `replicas: 1` to start it
 again without deleting the vault or cache PVCs.
@@ -31,7 +32,7 @@ rather than derived:
 | --- | --- | --- |
 | `name` | `ignis` | Application, release, Deployment, Service, Ingress; cache PVC `<name>-state-ssd` |
 | `vault` | `basic-memory-data-local` | `existingClaim` of the note volume; must be the `<basic-memory name>-data-local` of the same member |
-| `host` | `notes.whitediver.keenetic.link` | Ingress host and `WS_ORIGINS` |
+| `host` | `notes.whitediver.keenetic.link` | historical address; no per-member public Ingress is rendered |
 | `replicas` | `1` | set to `0` to stop one instance while keeping its volumes |
 | `memoryRequest` | `256Mi` | container memory request |
 | `cpuRequest` | `100m` | container CPU request |
@@ -48,19 +49,48 @@ Do this after the member's basic-memory element exists, because its PVC must alr
 1. Add an element with `name: ignis-<member>`,
    `vault: basic-memory-<member>-data-local`,
    `host: notes-<member>.whitediver.keenetic.link`, `replicas`, `memoryRequest` and `cpuRequest`.
-2. Verify that [keenetic-operator](../../networking/keenetic-operator/README.md)
-   publishes the new Ingress host to the router's DNS and `ip http proxy` table.
+2. Add the confirmed account-to-Service mapping to the out-of-band
+   `mcp/ignis-router-users` Secret (`users.map`) and restart `ignis-router`.
 3. Add the member's Google account to `restricted_access` in
    [`oauth2-proxy`](../oauth2-proxy/application.yaml), or the login is refused.
 
-**Read this before step 3.** The `restricted_access` allowlist is global. An email added
-there can open **every** Ignis instance, and also `homepage` and `esphome`, because all of
-them use the same `/oauth2/auth` check. Per-instance restriction through the
-`?allowed_emails=` query of `/oauth2/auth` is not available: the ingress-nginx v1.12
-annotation validator (`URLWithNginxVariableRegex`) rejects both `@` and `%` in `auth-url`,
-so an email cannot be written there. A private instance needs its own oauth2-proxy, for
-example a sidecar in that Ignis pod with its own authenticated-emails list, cookie name and
-registered Google redirect URI.
+The Google allowlist is global and still grants access to other protected services such
+as `homepage` and `esphome`. Ignis additionally requires a mapping in `users.map`:
+an authenticated account without one receives 403, with no default personal vault.
+Adding a member requires no new hostname or Google redirect URI.
+
+## One public address, separate authenticated backends
+
+`application-router.yaml` owns the shared Ingress. The member Applications expose only
+ClusterIP Services. Their automated pruning removes the former public Ingresses;
+the vault and cache PVC names and mounts remain unchanged.
+
+The router independently calls `/oauth2/auth` with the session cookie and reads
+`X-Auth-Request-Email` from **that response**, never from a client-provided identity
+header. Only an exact mapping in the mounted Secret selects a backend. Failed auth
+denies the request; an authenticated but unmapped email goes to a local 403 server.
+HTTP requests and WebSocket handshakes use the same check. Backend DNS is refreshed
+through cluster DNS. The router has no vault mount and uses 16 MiB/10m requests.
+
+Create `ignis-router-users` out-of-band before the first sync. Its `users.map` key holds
+nginx map entries of this form (use the confirmed real account, not the example):
+
+```nginx
+"member@example.org" ignis-member.mcp.svc.cluster.local:8080;
+```
+
+The original account maps to `ignis.mcp.svc.cluster.local:8080`; Evgenia maps to
+`ignis-eugenia.mcp.svc.cluster.local:8080`. Restart `ignis-router` after changing
+the map because nginx loads it at startup. app-template includes the ConfigMap checksum
+in the Deployment, so editing the nginx configuration rolls it out automatically.
+
+`notes-eugenia.whitediver.keenetic.link` is a compatibility alias that redirects to the
+shared address; it no longer selects Evgenia's backend. `/oauth2` remains owned by the
+existing oauth2-proxy Ingress on the shared host. The Homepage link already uses it.
+The router disables browser/proxy caching of protected responses and strips conditional
+cache validators before forwarding, so switching accounts and reloading fetches fresh
+content. Reload existing Ignis tabs after switching Google accounts; a WebSocket that
+was already open remains bound to its original backend until disconnected.
 
 Every pair of instances for one member must share a node: the note PVC is `ReadWriteOnce`
 (see [the node pin](#why-the-node-pin-has-to-match-basic-memorys)). Evgenia's Ignis
@@ -126,9 +156,9 @@ Application first syncs — see [`../../platform/nginx/README.md`](../../platfor
 The LAN DNS half is automatic: `networking/keenetic-operator` syncs every Ingress host to
 an `ip host` record on the router.
 
-`WS_ORIGINS` is pinned to `https://<host>`, so the WebSocket endpoint accepts that origin
-only. The template derives both values from the element's `host`, so they cannot drift
-apart.
+`WS_ORIGINS` is the common `https://notes.whitediver.keenetic.link` in every backend.
+The router preserves the browser's Origin and explicitly forwards WebSocket Upgrade
+headers. Per-member hostnames are not accepted as WebSocket origins.
 
 ## Secure context, and the Basic-Auth caveat
 
@@ -226,10 +256,9 @@ The two annotations deliberately use different addresses:
   Service. nginx calls it on every request; sending that to the public name would push
   each check out through the router and back.
 - `auth-signin` → the public `https://notes.whitediver.keenetic.link/oauth2/start`,
-  because the browser follows this one, not nginx. It is the same for every instance:
+  because the browser follows this one, not nginx. It is the same for every account:
   `notes.` is the only host where oauth2-proxy serves `/oauth2` and has a registered
-  callback. `rd=https://$host$escaped_request_uri` carries the instance's own host, so a
-  login started at `notes-<member>.` returns there rather than to `notes.`. This is the
+  callback. `rd=https://$host$escaped_request_uri` carries the requested address. This is the
   same form `homepage` and `esphome` use. The session is valid on every host because of
   `cookie-domain: .whitediver.keenetic.link`. Before the ApplicationSet this was
   `rd=$escaped_request_uri` (path only), which was enough while `notes.` was the only host.
