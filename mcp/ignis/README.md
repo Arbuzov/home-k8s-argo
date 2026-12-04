@@ -9,7 +9,7 @@ Deployed as an `ApplicationSet` (`applicationset.yaml`): one Ignis per family me
 over that member's [basic-memory](../basic-memory/README.md) note volume. The original
 instance is `ignis`: a single replica on `kube-worker-3`.
 Everyone opens **https://notes.whitediver.keenetic.link**. The
-[`ignis-router`](application-router.yaml) checks the Google session with the shared
+[`ignis-router`](application-router.pending) checks the Google session with the shared
 [`oauth2-proxy`](../oauth2-proxy/) and selects the account's backend.
 Evgenia's backend is `ignis-eugenia`, mounting
 `basic-memory-eugenia-data-local` and its own `ignis-eugenia-state-ssd` cache.
@@ -61,7 +61,7 @@ Adding a member requires no new hostname or Google redirect URI.
 
 ## One public address, separate authenticated backends
 
-`application-router.yaml` owns the shared Ingress. The member Applications expose only
+The router manifest owns the shared Ingress. The member Applications expose only
 ClusterIP Services. Their automated pruning removes the former public Ingresses;
 the vault and cache PVC names and mounts remain unchanged.
 
@@ -70,13 +70,29 @@ The router independently calls `/oauth2/auth` with the session cookie and reads
 header. Only an exact mapping in the mounted Secret selects a backend. Failed auth
 denies the request; an authenticated but unmapped email goes to a local 403 server.
 HTTP requests and WebSocket handshakes use the same check. Backend DNS is refreshed
-through cluster DNS. The router has no vault mount and uses 16 MiB/10m requests.
+through cluster DNS. The router has no vault mount. nginx uses 16 MiB/10m requests;
+a Node.js sidecar uses 24 MiB/10m and binds only to loopback. It closes each
+WebSocket after at most 60 seconds even while traffic is flowing. Ignis automatically
+reconnects, and the new handshake must pass Google auth again. An old socket can
+therefore outlive logout or an account switch by at most that interval.
+The injected session bootstrap binds same-origin fetch/XHR requests and WebSocket
+handshakes to the page's original authenticated backend. Requests from an old page
+after switching accounts are rejected with 409 and trigger a reload, so an old editor
+cannot write into the newly signed-in account. A 15-second/focus identity check reloads
+an idle page too. External-origin requests are left alone. Reload pre-cutover tabs
+once: their scripts predate this binding and their writes are rejected until refreshed.
 
 Create `ignis-router-users` out-of-band before the first sync. Its `users.map` key holds
 nginx map entries of this form (use the confirmed real account, not the example):
 
 ```nginx
 "member@example.org" ignis-member.mcp.svc.cluster.local:8080;
+```
+
+From the directory containing the prepared `users.map`, run:
+
+```powershell
+kubectl --context kubernetes-local -n mcp create secret generic ignis-router-users --from-file=users.map=.\users.map
 ```
 
 The original account maps to `ignis.mcp.svc.cluster.local:8080`; Evgenia maps to
@@ -89,8 +105,26 @@ shared address; it no longer selects Evgenia's backend. `/oauth2` remains owned 
 existing oauth2-proxy Ingress on the shared host. The Homepage link already uses it.
 The router disables browser/proxy caching of protected responses and strips conditional
 cache validators before forwarding, so switching accounts and reloading fetches fresh
-content. Reload existing Ignis tabs after switching Google accounts; a WebSocket that
-was already open remains bound to its original backend until disconnected.
+content. Reload existing Ignis tabs after switching Google accounts to discard the
+previous page state; sockets reconnect and reauthenticate at least once a minute.
+
+### Two-step cutover
+
+The initial migration stages the router as `application-router.pending`, excluded by
+the mcp app-of-apps `*/application*.yaml` include. First sync the member Applications
+and verify that the old `ignis` and `ignis-eugenia` Ingresses are gone. Restart both
+backend Deployments once to terminate pre-cutover WebSockets, and wait for Ready:
+
+```powershell
+kubectl --context kubernetes-local -n mcp rollout restart deployment/ignis deployment/ignis-eugenia
+kubectl --context kubernetes-local -n mcp rollout status deployment/ignis --timeout=120s
+kubectl --context kubernetes-local -n mcp rollout status deployment/ignis-eugenia --timeout=120s
+```
+
+Only then rename
+the staged file to `application-router.yaml` and update the link above.
+This prevents overlap between fixed-backend Ingresses and the account router.
+There is a short maintenance gap between removal and activation. All PVCs stay mounted.
 
 Every pair of instances for one member must share a node: the note PVC is `ReadWriteOnce`
 (see [the node pin](#why-the-node-pin-has-to-match-basic-memorys)). Evgenia's Ignis

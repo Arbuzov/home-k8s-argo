@@ -230,6 +230,7 @@ service's `README.md` has the concrete command):
 | `mcp/atlassian`         | `mcp-corp-config` (Jira/Confluence/GitLab URLs + VPN subnet, shared), `mcp-atlassian-{jira,confluence}-credentials`, `mcp-atlassian-vpn-credentials` |
 | `mcp/gitlab`            | `mcp-gitlab-credentials` (PAT), `mcp-gitlab-stateless`, `mcp-corp-config` (shared); held back — applied push-based out-of-band, merged with the live `hostAliases` (see `mcp/gitlab/README.md`) |
 | `mcp/graphiti`          | `graphiti-neo4j-auth`, `graphiti-mcp-secrets` (Neo4j + OpenAI)                   |
+| `mcp/ignis`             | `ignis-router-users` (account-to-Service `users.map`; create before activating the shared router) |
 | `mcp/mcpo`              | `mcpo-secrets` (`config.json` incl. Home Assistant LLAT)                         |
 | `mcp/oauth2-proxy`      | `oauth2-proxy` (Google OAuth `client-id`/`client-secret` — Grafana's client — plus `cookie-secret`); gates `notes.*`, `homepage.*`, `esphome.*` and `dev.*/prometheus` |
 | `media/photoprism`      | `photoprism-basic-auth` (htpasswd), `photoprism-oidc` (OIDC client + admin password) |
