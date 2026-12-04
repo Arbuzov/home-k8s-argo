@@ -31,6 +31,7 @@ spec:
           persistence: configmap
           restricted_access: |-
             info@whitediver.com
+            evgenia@arbuzova.info
 
         ingress:
           enabled: true
