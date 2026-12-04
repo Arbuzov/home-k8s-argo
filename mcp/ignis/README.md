@@ -12,8 +12,8 @@ behind Google login through the shared [`oauth2-proxy`](../oauth2-proxy/).
 Evgenia's instance is `ignis-eugenia` at
 `notes-eugenia.whitediver.keenetic.link`, mounting
 `basic-memory-eugenia-data-local` and its own `ignis-eugenia-state-ssd` cache.
-It is stopped with `replicas: 0` in its list element; setting that element to
-`replicas: 1` starts it again without deleting the vault or cache PVCs.
+Set `replicas: 0` in its list element to stop it and `replicas: 1` to start it
+again without deleting the vault or cache PVCs.
 
 Ignis is a shim that reimplements the Electron APIs Obsidian uses; the image ships **no**
 Obsidian code — it downloads Obsidian from the official release on first start (see

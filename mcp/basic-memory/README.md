@@ -18,8 +18,8 @@ Deployed as an `ApplicationSet` (`applicationset.yaml`): one Application per
 list element, each with its own pod, Service and note volume, so
 every family member gets an independent note space. The list holds the original
 instance, `basic-memory`, and Evgenia's `basic-memory-eugenia`.
-Evgenia's instance is stopped with `replicas: 0` in its list element. Set that
-element to `replicas: 1` to start it again; its PVCs stay attached to the same names.
+Each element's `replicas` controls whether its instance is running: use `0` to
+stop it and `1` to start it; its PVCs stay attached to the same names.
 
 This file holds the rationale that, by repo convention, must **not** live as
 comments inside `applicationset.yaml` (see the root `CLAUDE.md`).
