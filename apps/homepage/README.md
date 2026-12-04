@@ -3,6 +3,14 @@
 `gethomepage/homepage` dashboard. Configuration is inlined via the chart's
 `config:` values (services / widgets / bookmarks).
 
+## Personal avatar
+
+The logo widget loads `/profile/avatar` from the current origin. The
+[profile service](../../mcp/homepage-profile/README.md) selects the image from the
+verified Google session: Serge keeps his GitHub avatar and Evgenia sees her Google
+profile photo. This uses one Homepage instance and one public hostname; all other
+dashboard settings remain shared. Image responses are private and not cached.
+
 ## Version pinning
 
 Two lines carry the version and they are **independent** — bump both or the
