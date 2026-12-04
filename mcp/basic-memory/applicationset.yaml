@@ -15,7 +15,7 @@ spec:
             memoryRequest: 1536Mi
             cpuRequest: 500m
           - name: basic-memory-eugenia
-            replicas: 0
+            replicas: 1
             memoryRequest: 256Mi
             cpuRequest: 100m
   syncPolicy:
