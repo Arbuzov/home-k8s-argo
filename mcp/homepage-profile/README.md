@@ -22,6 +22,12 @@ key contains quoted nginx map entries:
 "member@example.org" "https://image-host.example/avatar.png";
 ```
 
+From the directory containing the prepared `avatars.map`, run:
+
+```powershell
+kubectl --context kubernetes-local -n mcp create secret generic homepage-profile-users --from-file=avatars.map=.\avatars.map
+```
+
 Only the operator controls these URLs. Use confirmed accounts and trusted HTTPS
 image hosts. Both accounts use their Google profile avatars, as requested.
 The photo URLs stay outside this public repository.
@@ -31,7 +37,9 @@ Chart 5.3.0 checksums ConfigMap changes, which roll the Deployment automatically
 
 Protected image responses use `private, no-store`, `Vary: Cookie`, and no ETag or
 Last-Modified. Conditional validators are stripped upstream, so account changes
-cannot reuse another account's cached image. The browser requests the image directly:
+cannot reuse another account's cached image. Open tabs refetch the logo every 30
+seconds and on focus/visibility changes; failed loads hide the old image.
+The browser requests the image directly:
 Homepage v2.8.0's `next/image` has `unoptimized: true` (confirmed in source and live
 runtime), so no shared Next.js image-optimizer cache sits between it and this endpoint.
 The service has no note mounts or Google access-token forwarding.
