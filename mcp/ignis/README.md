@@ -9,7 +9,7 @@ Deployed as an `ApplicationSet` (`applicationset.yaml`): one Ignis per family me
 over that member's [basic-memory](../basic-memory/README.md) note volume. The original
 instance is `ignis`: a single replica on `kube-worker-3`.
 Everyone opens **https://notes.whitediver.keenetic.link**. The
-[`ignis-router`](application-router.pending) checks the Google session with the shared
+[`ignis-router`](application-router.yaml) checks the Google session with the shared
 [`oauth2-proxy`](../oauth2-proxy/) and selects the account's backend.
 Evgenia's backend is `ignis-eugenia`, mounting
 `basic-memory-eugenia-data-local` and its own `ignis-eugenia-state-ssd` cache.
@@ -108,10 +108,11 @@ cache validators before forwarding, so switching accounts and reloading fetches 
 content. Reload existing Ignis tabs after switching Google accounts to discard the
 previous page state; sockets reconnect and reauthenticate at least once a minute.
 
-### Two-step cutover
+### Initial two-step cutover
 
-The initial migration stages the router as `application-router.pending`, excluded by
-the mcp app-of-apps `*/application*.yaml` include. First sync the member Applications
+The router was first staged as `application-router.pending`, excluded by
+the mcp app-of-apps `*/application*.yaml` include. Activation is a separate commit.
+Before applying that activation, first sync the member Applications
 and verify that the old `ignis` and `ignis-eugenia` Ingresses are gone. Restart both
 backend Deployments once to terminate pre-cutover WebSockets, and wait for Ready:
 
@@ -121,8 +122,8 @@ kubectl --context kubernetes-local -n mcp rollout status deployment/ignis --time
 kubectl --context kubernetes-local -n mcp rollout status deployment/ignis-eugenia --timeout=120s
 ```
 
-Only then rename
-the staged file to `application-router.yaml` and update the link above.
+Only then merge the activation commit, which renames the staged file to
+`application-router.yaml` without changing its contents.
 This prevents overlap between fixed-backend Ingresses and the account router.
 There is a short maintenance gap between removal and activation. All PVCs stay mounted.
 
