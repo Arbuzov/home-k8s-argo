@@ -54,7 +54,7 @@ spec:
                       PGID: "1000"
                       VAULT_ROOT: /vaults
                       DATA_ROOT: /app/data
-                      WS_ORIGINS: https://{{ .host }}
+                      WS_ORIGINS: https://notes.whitediver.keenetic.link
                       WRITE_COALESCE_MS: "500"
                       UV_THREADPOOL_SIZE: "64"
                       AUTO_CREATE_DEFAULT: "false"
@@ -101,27 +101,6 @@ spec:
                   http:
                     port: 8080
 
-            ingress:
-              app:
-                className: nginx
-                annotations:
-                  nginx.ingress.kubernetes.io/ssl-redirect: "false"
-                  nginx.ingress.kubernetes.io/auth-url: "http://oauth2-proxy.mcp.svc.cluster.local/oauth2/auth"
-                  nginx.ingress.kubernetes.io/auth-signin: "https://notes.whitediver.keenetic.link/oauth2/start?rd=https://$host$escaped_request_uri"
-                  nginx.ingress.kubernetes.io/auth-response-headers: "X-Auth-Request-User, X-Auth-Request-Email"
-                  nginx.ingress.kubernetes.io/proxy-body-size: "100m"
-                  nginx.ingress.kubernetes.io/proxy-buffering: "off"
-                  nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
-                  nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
-                hosts:
-                  - host: {{ .host }}
-                    paths:
-                      - path: /
-                        pathType: Prefix
-                        service:
-                          identifier: app
-                          port: http
-
             persistence:
               vault:
                 type: persistentVolumeClaim
@@ -148,6 +127,7 @@ spec:
         namespace: mcp
       syncPolicy:
         automated:
+          prune: true
           selfHeal: true
         syncOptions:
           - CreateNamespace=true

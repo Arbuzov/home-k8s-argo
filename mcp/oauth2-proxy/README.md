@@ -40,9 +40,11 @@ is public. The Google OAuth client is the same one Grafana uses (same
 
 - `authenticatedEmailsFile.restricted_access` holds an explicit allow-list, not
   a domain, so a new `whitediver.com` account gets no access by itself. The list
-  covers **every** protected host at once.
-- `email-domain: "*"` is required together with the list. Without it
-  oauth2-proxy filters by domain first and never reaches the list.
+  covers **every** protected host at once. Ignis also uses its own
+  [account-to-backend router](../ignis/README.md#one-public-address-separate-authenticated-backends)
+  on the shared notes address; admission to Google login alone does not select a vault.
+- Keep `config.emailDomains: []` and do not add `email-domain: "*"`.
+  A wildcard bypasses the explicit email allowlist.
 - The key really is `restricted_access`. The chart has a similar-looking
   `restrictedUserAccessKey`, but that is the *name* of the ConfigMap key, not its
   content. With that typo the ConfigMap is not rendered, the pod stays in

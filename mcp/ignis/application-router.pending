@@ -1,0 +1,335 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ignis-router
+  namespace: argo-cd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: mcp
+  source:
+    repoURL: https://bjw-s-labs.github.io/helm-charts
+    chart: app-template
+    targetRevision: 5.3.0
+    helm:
+      values: |
+        controllers:
+          ignis-router:
+            type: deployment
+            strategy: Recreate
+            containers:
+              app:
+                image:
+                  repository: nginx
+                  tag: 1.27-alpine
+                  pullPolicy: IfNotPresent
+                env:
+                  NGINX_ENTRYPOINT_QUIET_LOGS: "1"
+                ports:
+                  - name: http
+                    containerPort: 8000
+                resources:
+                  requests:
+                    memory: 16Mi
+                    cpu: 10m
+                  limits:
+                    memory: 64Mi
+                probes:
+                  liveness:
+                    enabled: true
+                    custom: true
+                    spec:
+                      httpGet:
+                        path: /healthz
+                        port: 8000
+                      periodSeconds: 30
+                  readiness:
+                    enabled: true
+                    custom: true
+                    spec:
+                      httpGet:
+                        path: /healthz
+                        port: 8000
+                      periodSeconds: 10
+              websocket:
+                image:
+                  repository: node
+                  tag: 24-alpine
+                  pullPolicy: IfNotPresent
+                command: [node, /opt/ignis-ws/ws-lifetime.cjs]
+                env:
+                  WS_MAX_AGE_MS: "60000"
+                resources:
+                  requests:
+                    memory: 24Mi
+                    cpu: 10m
+                  limits:
+                    memory: 64Mi
+
+        configMaps:
+          config:
+            data:
+              default.conf: |
+                map_hash_bucket_size 128;
+
+                map $ignis_email $ignis_backend {
+                    default 127.0.0.1:8001;
+                    include /etc/nginx/ignis-users/users.map;
+                }
+
+                map $http_upgrade $ignis_connection {
+                    default upgrade;
+                    "" close;
+                }
+
+                map $http_upgrade $ignis_proxy {
+                    default http://$ignis_http_backend;
+                    websocket http://127.0.0.1:9000;
+                }
+
+                map $request_method $ignis_read {
+                    default 0;
+                    GET 1;
+                    HEAD 1;
+                    OPTIONS 1;
+                }
+
+                map "$ignis_read|$http_x_ignis_session|$ignis_backend" $ignis_http_backend {
+                    default 127.0.0.1:8002;
+                    ~^1\|\| $ignis_backend;
+                    ~^[01]\|([^|]+)\|\1$ $ignis_backend;
+                }
+
+                server {
+                    listen 127.0.0.1:8001;
+                    return 403;
+                }
+
+                server {
+                    listen 127.0.0.1:8002;
+                    add_header X-Ignis-Session-Changed "1" always;
+                    return 409;
+                }
+
+                server {
+                    listen 8000;
+                    client_max_body_size 100m;
+                    resolver kube-dns.kube-system.svc.cluster.local valid=30s ipv6=off;
+
+                    if ($host = notes-eugenia.whitediver.keenetic.link) {
+                        return 308 https://notes.whitediver.keenetic.link$request_uri;
+                    }
+
+                    location = /healthz {
+                        access_log off;
+                        proxy_pass http://127.0.0.1:9000/healthz;
+                    }
+
+                    location = /_ignis_auth {
+                        internal;
+                        proxy_pass http://oauth2-proxy.mcp.svc.cluster.local/oauth2/auth;
+                        proxy_pass_request_body off;
+                        proxy_set_header Content-Length "";
+                        proxy_set_header Authorization "";
+                        proxy_set_header X-Auth-Request-Email "";
+                        proxy_set_header X-Auth-Request-User "";
+                        proxy_set_header X-Forwarded-User "";
+                        proxy_set_header X-Forwarded-Email "";
+                        proxy_set_header Cookie $http_cookie;
+                        proxy_set_header X-Original-URI $request_uri;
+                    }
+
+                    location ~ ^/_ignis/(session\.js|identity)$ {
+                        auth_request /_ignis_auth;
+                        auth_request_set $ignis_email $upstream_http_x_auth_request_email;
+                        proxy_pass http://127.0.0.1:9000;
+                        proxy_set_header X-Ignis-Upstream $ignis_backend;
+                        proxy_set_header Cookie "";
+                        proxy_set_header Authorization "";
+                        add_header Cache-Control "private, no-store" always;
+                    }
+
+                    location / {
+                        auth_request /_ignis_auth;
+                        auth_request_set $ignis_email $upstream_http_x_auth_request_email;
+                        proxy_pass $ignis_proxy;
+                        proxy_http_version 1.1;
+                        proxy_set_header Host notes.whitediver.keenetic.link;
+                        proxy_set_header Upgrade $http_upgrade;
+                        proxy_set_header Connection $ignis_connection;
+                        proxy_set_header X-Auth-Request-Email "";
+                        proxy_set_header X-Auth-Request-User "";
+                        proxy_set_header Authorization "";
+                        proxy_set_header Cookie "";
+                        proxy_set_header X-Ignis-Upstream $ignis_backend;
+                        proxy_set_header If-None-Match "";
+                        proxy_set_header If-Modified-Since "";
+                        proxy_set_header Accept-Encoding "";
+                        sub_filter '<head>' '<head><script src="/_ignis/session.js"></script>';
+                        proxy_hide_header Cache-Control;
+                        proxy_hide_header Expires;
+                        proxy_hide_header ETag;
+                        add_header Cache-Control "private, no-store" always;
+                        add_header Vary Cookie always;
+                        proxy_buffering off;
+                        proxy_request_buffering off;
+                        proxy_read_timeout 3600s;
+                        proxy_send_timeout 3600s;
+                    }
+                }
+              ws-lifetime.cjs: |
+                const http = require('node:http');
+                const validTarget = target => /^ignis(?:-[a-z0-9]+)*\.mcp\.svc\.cluster\.local:8080$/.test(target);
+                const maxAge = Number(process.env.WS_MAX_AGE_MS || 60000);
+                if (!Number.isInteger(maxAge) || maxAge < 1000 || maxAge > 60000) throw Error('Invalid WebSocket lifetime');
+                const server = http.createServer((req, res) => {
+                  if (req.url === '/healthz') { res.writeHead(200); res.end(); return; }
+                  const target = req.headers['x-ignis-upstream'] || '';
+                  if (!validTarget(target)) { res.writeHead(403); res.end(); return; }
+                  if (req.url === '/_ignis/identity') { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ identity: target })); return; }
+                  if (req.url !== '/_ignis/session.js') { res.writeHead(404); res.end(); return; }
+                  res.setHeader('Content-Type', 'application/javascript');
+                  res.end(`(() => {
+                    const identity = ${JSON.stringify(target)};
+                    const originalFetch = window.fetch.bind(window);
+                    const reload = () => { if (document.body) document.body.textContent = ''; location.reload(); };
+                    window.fetch = async (input, init = {}) => {
+                      init = init || {};
+                      const url = new URL(typeof input === 'string' ? input : input.url || input.href, location.href);
+                      if (url.origin !== location.origin || !/^https?:$/.test(url.protocol)) return originalFetch(input, init);
+                      const headers = new Headers(init.headers || input.headers);
+                      headers.set('X-Ignis-Session', identity);
+                      const response = await originalFetch(input, { ...init, headers });
+                      if (response.headers.get('X-Ignis-Session-Changed') === '1') reload();
+                      return response;
+                    };
+                    const open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;
+                    XMLHttpRequest.prototype.open = function(method, url, ...args) { const targetURL = new URL(url, location.href); this.ignisLocal = targetURL.origin === location.origin && /^https?:$/.test(targetURL.protocol); return open.call(this, method, url, ...args); };
+                    XMLHttpRequest.prototype.send = function(body) {
+                      if (this.ignisLocal) {
+                        this.setRequestHeader('X-Ignis-Session', identity);
+                        this.addEventListener('load', () => { if (this.getResponseHeader('X-Ignis-Session-Changed') === '1') reload(); });
+                      }
+                      return send.call(this, body);
+                    };
+                    window.WebSocket = new Proxy(window.WebSocket, { construct(Target, args) {
+                      const url = new URL(args[0], location.href);
+                      if (url.host === location.host) { url.searchParams.set('ignis_session', identity); args[0] = url.href; }
+                      return Reflect.construct(Target, args);
+                    } });
+                    const check = async () => {
+                      try { const response = await originalFetch('/_ignis/identity', { cache: 'no-store' });
+                        if (response.status === 401 || response.status === 403) reload();
+                        else if (response.ok && (await response.json()).identity !== identity) reload();
+                      } catch (_) {}
+                    };
+                    setInterval(check, 15000);
+                    window.addEventListener('focus', check);
+                  })();`);
+                });
+                server.on('upgrade', (req, client, head) => {
+                  const target = req.headers['x-ignis-upstream'] || '';
+                  const url = new URL(req.url, 'http://localhost');
+                  if (!validTarget(target) || url.searchParams.get('ignis_session') !== target) {
+                    client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+                    return;
+                  }
+                  url.searchParams.delete('ignis_session');
+                  const headers = { ...req.headers };
+                  delete headers['x-ignis-upstream'];
+                  delete headers.cookie;
+                  delete headers.authorization;
+                  let backend;
+                  let timer;
+                  const outgoing = http.request({ hostname: target.split(':')[0], port: Number(target.split(':')[1]), path: url.pathname + url.search, method: 'GET', headers });
+                  const close = () => {
+                    clearTimeout(timer);
+                    client.destroy();
+                    if (backend) backend.destroy();
+                    outgoing.destroy();
+                  };
+                  client.on('error', close);
+                  client.on('close', close);
+                  outgoing.on('error', close);
+                  outgoing.setTimeout(10000, close);
+                  outgoing.on('response', res => {
+                    res.resume();
+                    client.end(`HTTP/1.1 ${res.statusCode} Rejected\r\nConnection: close\r\n\r\n`);
+                  });
+                  outgoing.on('upgrade', (res, socket, initial) => {
+                    backend = socket;
+                    if (client.destroyed) return close();
+                    outgoing.setTimeout(0);
+                    client.write('HTTP/1.1 101 Switching Protocols\r\n' + Object.entries(res.headers).map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n');
+                    if (initial.length) client.write(initial);
+                    if (head.length) backend.write(head);
+                    client.pipe(backend).pipe(client);
+                    backend.on('error', close);
+                    backend.on('close', close);
+                    timer = setTimeout(close, maxAge);
+                  });
+                  outgoing.end();
+                });
+                server.listen(9000, '127.0.0.1');
+
+        service:
+          ignis-router:
+            controller: ignis-router
+            ports:
+              http:
+                port: 8000
+
+        ingress:
+          app:
+            className: nginx
+            annotations:
+              nginx.ingress.kubernetes.io/ssl-redirect: "false"
+              nginx.ingress.kubernetes.io/auth-url: "http://oauth2-proxy.mcp.svc.cluster.local/oauth2/auth"
+              nginx.ingress.kubernetes.io/auth-signin: "https://notes.whitediver.keenetic.link/oauth2/start?rd=https://$host$escaped_request_uri"
+              nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+              nginx.ingress.kubernetes.io/proxy-buffering: "off"
+              nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+              nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+            hosts:
+              - host: notes.whitediver.keenetic.link
+                paths:
+                  - path: /
+                    pathType: Prefix
+                    service:
+                      identifier: ignis-router
+                      port: http
+              - host: notes-eugenia.whitediver.keenetic.link
+                paths:
+                  - path: /
+                    pathType: Prefix
+                    service:
+                      identifier: ignis-router
+                      port: http
+
+        persistence:
+          config:
+            type: configMap
+            identifier: config
+            globalMounts:
+              - path: /etc/nginx/conf.d/default.conf
+                subPath: default.conf
+                readOnly: true
+              - path: /opt/ignis-ws/ws-lifetime.cjs
+                subPath: ws-lifetime.cjs
+                readOnly: true
+          users:
+            type: secret
+            name: ignis-router-users
+            globalMounts:
+              - path: /etc/nginx/ignis-users
+                readOnly: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: mcp
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
