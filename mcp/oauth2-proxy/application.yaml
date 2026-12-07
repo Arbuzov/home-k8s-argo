@@ -43,6 +43,9 @@ spec:
           annotations:
             nginx.ingress.kubernetes.io/ssl-redirect: "false"
 
+        nodeSelector:
+          kubernetes.io/hostname: kube-worker-3
+
         resources:
           requests:
             cpu: 10m
