@@ -5,7 +5,7 @@
     "name": "playwright-mcp"
   },
   "spec": {
-    "replicas": 0,
+    "replicas": 1,
     "strategy": {
       "type": "Recreate"
     },
@@ -44,7 +44,7 @@
             "command": [
               "/bin/sh",
               "-ec",
-              "set -eu\n# Rules are applied ONLY inside this pod's network namespace. No hostNetwork.\n# Fail closed if either IPv4 or IPv6 filtering cannot be installed.\niptables -w -P OUTPUT DROP\nip6tables -w -P OUTPUT DROP\niptables -w -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\nip6tables -w -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n# Only the authenticated proxy UID may initiate loopback connections to the MCP server.\niptables -w -A OUTPUT -o lo -m owner --uid-owner 1001 -p tcp --dport 8932 -j ACCEPT\n# DNS only through the existing cluster resolver. Any rebinding to private addresses\n# is still blocked at the actual destination IP.\niptables -w -A OUTPUT -d 10.96.0.10/32 -p udp --dport 53 -j ACCEPT\niptables -w -A OUTPUT -d 10.96.0.10/32 -p tcp --dport 53 -j ACCEPT\nfor cidr in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4; do\n  iptables -w -A OUTPUT -d \"$cidr\" -j REJECT\ndone\niptables -w -A OUTPUT -p tcp --dport 443 -j ACCEPT\n# Do not expose the upstream MCP port outside the loopback interface.\niptables -w -A INPUT -p tcp --dport 8932 ! -i lo -j DROP\nip6tables -w -A INPUT -p tcp --dport 8932 ! -i lo -j DROP\n"
+              "set -eu\n# Rules are applied ONLY inside this pod's network namespace. No hostNetwork.\n# Fail closed if either IPv4 or IPv6 filtering cannot be installed.\niptables -w -P OUTPUT DROP\nip6tables -w -P OUTPUT DROP\niptables -w -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\nip6tables -w -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n# Only the authenticated proxy UID may initiate loopback connections to the MCP server or its own health/test endpoint.\niptables -w -A OUTPUT -o lo -m owner --uid-owner 1001 -p tcp -m multiport --dports 8931,8932 -j ACCEPT\n# DNS only through the existing cluster resolver. Any rebinding to private addresses\n# is still blocked at the actual destination IP.\niptables -w -A OUTPUT -d 10.96.0.10/32 -p udp --dport 53 -j ACCEPT\niptables -w -A OUTPUT -d 10.96.0.10/32 -p tcp --dport 53 -j ACCEPT\nfor cidr in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4; do\n  iptables -w -A OUTPUT -d \"$cidr\" -j REJECT\ndone\niptables -w -A OUTPUT -p tcp --dport 443 -j ACCEPT\n# Do not expose the upstream MCP port outside the loopback interface.\niptables -w -A INPUT -p tcp --dport 8932 ! -i lo -j DROP\nip6tables -w -A INPUT -p tcp --dport 8932 ! -i lo -j DROP\n"
             ],
             "securityContext": {
               "runAsUser": 0,
