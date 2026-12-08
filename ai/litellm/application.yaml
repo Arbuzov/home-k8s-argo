@@ -58,6 +58,7 @@ spec:
             NO_PROXY: "localhost,127.0.0.1,.svc.cluster.local,.cluster.local,litellm,litellm-pg-rw,api.githubcopilot.com,api.github.com"
           environmentSecrets:
             - litellm-env-secret
+            - playwright-mcp-auth
           proxy_config:
             model_list:
               - model_name: "nvidia_nim/*"
@@ -85,6 +86,22 @@ spec:
               num_retries: 0
               timeout: 280
             mcp_servers:
+              playwright:
+                server_id: "playwright-public"
+                url: "http://playwright-mcp.mcp.svc.cluster.local:8931/mcp"
+                transport: "http"
+                auth_type: "bearer_token"
+                auth_value: "os.environ/PLAYWRIGHT_MCP_TOKEN"
+                description: "Isolated public HTTPS page reader (Playwright)"
+                allow_all_keys: false
+                available_on_public_internet: false
+                allowed_tools:
+                  - browser_navigate
+                allowed_params:
+                  browser_navigate:
+                    - url
+                timeout: 65
+                max_concurrent_requests: 1
               jira:
                 url: "http://mcp-atlassian-jira.mcp.svc.cluster.local:8000/mcp/jira"
                 transport: "http"
