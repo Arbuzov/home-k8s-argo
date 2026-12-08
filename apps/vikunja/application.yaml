@@ -19,8 +19,15 @@ spec:
             tag: "latest"
 
           # Avoid kube-worker-2 while its container runtime / SMB CSI is unhealthy.
-          nodeSelector:
-            kubernetes.io/hostname: kube-worker-3
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/hostname
+                        operator: NotIn
+                        values:
+                          - kube-worker-2
 
           podSecurityContext:
             runAsUser: 999
