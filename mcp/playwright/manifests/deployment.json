@@ -18,6 +18,9 @@
       "metadata": {
         "labels": {
           "app": "playwright-mcp"
+        },
+        "annotations": {
+          "playwright-mcp/proxy-revision": "abeba10f5a724a6cb039c7e73aad582bf2c77190"
         }
       },
       "spec": {
