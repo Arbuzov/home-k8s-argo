@@ -1,0 +1,240 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "playwright-mcp"
+  },
+  "spec": {
+    "replicas": 0,
+    "strategy": {
+      "type": "Recreate"
+    },
+    "selector": {
+      "matchLabels": {
+        "app": "playwright-mcp"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "playwright-mcp"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "enableServiceLinks": false,
+        "hostNetwork": false,
+        "hostPID": false,
+        "hostIPC": false,
+        "securityContext": {
+          "fsGroup": 1000,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        },
+        "nodeSelector": {
+          "kubernetes.io/arch": "arm64",
+          "kubernetes.io/hostname": "kube-master"
+        },
+        "initContainers": [
+          {
+            "name": "egress-firewall",
+            "image": "registry.aliyuncs.com/google_containers/kube-proxy:v1.35.5",
+            "imagePullPolicy": "IfNotPresent",
+            "command": [
+              "/bin/sh",
+              "-ec",
+              "set -eu\n# Rules are applied ONLY inside this pod's network namespace. No hostNetwork.\n# Fail closed if either IPv4 or IPv6 filtering cannot be installed.\niptables -w -P OUTPUT DROP\nip6tables -w -P OUTPUT DROP\niptables -w -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\nip6tables -w -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n# Only the authenticated proxy UID may initiate loopback connections to the MCP server.\niptables -w -A OUTPUT -o lo -m owner --uid-owner 1001 -p tcp --dport 8932 -j ACCEPT\n# DNS only through the existing cluster resolver. Any rebinding to private addresses\n# is still blocked at the actual destination IP.\niptables -w -A OUTPUT -d 10.96.0.10/32 -p udp --dport 53 -j ACCEPT\niptables -w -A OUTPUT -d 10.96.0.10/32 -p tcp --dport 53 -j ACCEPT\nfor cidr in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4; do\n  iptables -w -A OUTPUT -d \"$cidr\" -j REJECT\ndone\niptables -w -A OUTPUT -p tcp --dport 443 -j ACCEPT\n# Do not expose the upstream MCP port outside the loopback interface.\niptables -w -A INPUT -p tcp --dport 8932 ! -i lo -j DROP\nip6tables -w -A INPUT -p tcp --dport 8932 ! -i lo -j DROP\n"
+            ],
+            "securityContext": {
+              "runAsUser": 0,
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ],
+                "add": [
+                  "NET_ADMIN"
+                ]
+              }
+            },
+            "resources": {
+              "requests": {
+                "cpu": "10m",
+                "memory": "16Mi"
+              },
+              "limits": {
+                "cpu": "100m",
+                "memory": "64Mi"
+              }
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "playwright",
+            "image": "mcr.microsoft.com/playwright/mcp:v0.0.86@sha256:2dfc17e08e8db54678ec965ce9ffb4100be0aa68135774d761bac9035ceb6668",
+            "imagePullPolicy": "IfNotPresent",
+            "args": [
+              "--host",
+              "127.0.0.1",
+              "--port",
+              "8932",
+              "--isolated",
+              "--ignore-roots",
+              "--no-webmcp",
+              "--block-service-workers",
+              "--image-responses",
+              "omit",
+              "--timeout-navigation",
+              "25000",
+              "--idle-timeout",
+              "30000",
+              "--output-dir",
+              "/tmp/playwright-mcp"
+            ],
+            "securityContext": {
+              "runAsUser": 1000,
+              "runAsGroup": 1000,
+              "runAsNonRoot": true,
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "env": [
+              {
+                "name": "HOME",
+                "value": "/home/node"
+              }
+            ],
+            "resources": {
+              "requests": {
+                "cpu": "100m",
+                "memory": "384Mi"
+              },
+              "limits": {
+                "cpu": "1000m",
+                "memory": "896Mi",
+                "ephemeral-storage": "512Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "home",
+                "mountPath": "/home/node"
+              },
+              {
+                "name": "tmp",
+                "mountPath": "/tmp"
+              },
+              {
+                "name": "shm",
+                "mountPath": "/dev/shm"
+              }
+            ]
+          },
+          {
+            "name": "auth-proxy",
+            "image": "mcr.microsoft.com/playwright/mcp:v0.0.86@sha256:2dfc17e08e8db54678ec965ce9ffb4100be0aa68135774d761bac9035ceb6668",
+            "imagePullPolicy": "IfNotPresent",
+            "command": [
+              "node",
+              "/config/proxy.cjs"
+            ],
+            "securityContext": {
+              "runAsUser": 1001,
+              "runAsGroup": 1000,
+              "runAsNonRoot": true,
+              "allowPrivilegeEscalation": false,
+              "readOnlyRootFilesystem": true,
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              }
+            },
+            "env": [
+              {
+                "name": "PLAYWRIGHT_MCP_TOKEN",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "name": "playwright-mcp-auth",
+                    "key": "token"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "name": "mcp",
+                "containerPort": 8931
+              }
+            ],
+            "readinessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": "mcp"
+              },
+              "periodSeconds": 10
+            },
+            "livenessProbe": {
+              "httpGet": {
+                "path": "/healthz",
+                "port": "mcp"
+              },
+              "periodSeconds": 30
+            },
+            "resources": {
+              "requests": {
+                "cpu": "20m",
+                "memory": "32Mi"
+              },
+              "limits": {
+                "cpu": "200m",
+                "memory": "96Mi"
+              }
+            },
+            "volumeMounts": [
+              {
+                "name": "proxy-config",
+                "mountPath": "/config",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "home",
+            "emptyDir": {
+              "sizeLimit": "128Mi"
+            }
+          },
+          {
+            "name": "tmp",
+            "emptyDir": {
+              "sizeLimit": "256Mi"
+            }
+          },
+          {
+            "name": "shm",
+            "emptyDir": {
+              "medium": "Memory",
+              "sizeLimit": "128Mi"
+            }
+          },
+          {
+            "name": "proxy-config",
+            "configMap": {
+              "name": "playwright-mcp-proxy"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
