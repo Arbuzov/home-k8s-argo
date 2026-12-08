@@ -18,6 +18,10 @@ spec:
             repository: vikunja/vikunja
             tag: "latest"
 
+          # Avoid kube-worker-2 while its container runtime / SMB CSI is unhealthy.
+          nodeSelector:
+            kubernetes.io/hostname: kube-worker-3
+
           podSecurityContext:
             runAsUser: 999
             runAsGroup: 999
