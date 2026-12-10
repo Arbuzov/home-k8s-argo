@@ -11,12 +11,15 @@ comments inside `application.yaml` (see the root `CLAUDE.md`).
 
 No out-of-band Secrets.
 
-## `image.tag: 2026.9.1`
+## `image.tag: 2026.11.2`
 
-Chart 0.2.2 defaults to its `appVersion` 2026.4.0, five monthly releases behind.
-Pinned to the latest stable for reproducible GitOps; bump deliberately. The
-`app.kubernetes.io/version` label still says the chart's `appVersion` — cosmetic.
-Renovate tracks the chart version, not this tag.
+Chart 0.2.2 defaults to ESPHome 2026.4.0. The explicit pin matches the Home
+Assistant ESPHome sender. On December 10, 2026, a remote Guition build requested
+2026.11.2 while the receiver ran 2026.9.1. The receiver installed a separate
+environment before compiling, and the burst of NVMe I/O coincided with the
+node losing its kubelet heartbeat. Keep the sender and receiver versions aligned.
+The `app.kubernetes.io/version` label still follows the chart's `appVersion`.
+Renovate tracks the chart version.
 
 ## `nodeSelector: kube-worker-3` + `persistence.storageClass: local-ssd`
 
@@ -57,9 +60,9 @@ firmware build:
 Checked 2026-10-10 with a throwaway ESP8266 build inside the pod: it failed on
 ccache alone, and passed once ccache had a writable directory.
 
-Both are `emptyDir`, so they live on worker-3's SD card and are lost when the pod
+Both are `emptyDir`, so they live on worker-3's root NVMe and are lost when the pod
 is recreated — fine for temp files and a compiler cache. `/.cache` has
-`sizeLimit: 2Gi` so a growing ccache cannot fill the SD card (it is ~10 MiB per
+`sizeLimit: 2Gi` so a growing ccache cannot fill the root filesystem (it is ~10 MiB per
 ESP8266 device). ccache's own cap is 5 GiB, so in theory the limit is reached
 first and the kubelet evicts the pod. The cache then starts empty, which costs
 only a slower next build. The PlatformIO toolchains themselves are on `/config`

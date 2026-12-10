@@ -14,7 +14,7 @@ spec:
       helm:
         values: |
           image:
-            tag: 2026.9.1
+            tag: 2026.11.2
           nodeSelector:
             kubernetes.io/hostname: kube-worker-3
           resources:
