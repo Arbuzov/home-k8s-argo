@@ -15,6 +15,15 @@ reachable directly and needs none of this.
 > (`JIRA_URL`/`CONFLUENCE_URL`/`CIDR`); the Atlassian API tokens live in their own
 > credential Secrets. The committed manifests carry no corp hostnames.
 
+## MCP backend authentication
+
+Jira and Confluence use the upstream `ghcr.io/sooperset/mcp-atlassian:0.24.10` image.
+The shared gateway authenticates clients and LiteLLM forwards requests to
+the internal services without Atlassian authorization headers. The server
+uses the existing service credentials for these requests when
+`ALLOW_GLOBAL_CRED_FALLBACK` is enabled. Keep both chart ingresses disabled
+so external requests continue to pass through the authenticated gateway.
+
 ## Confluence corp routing (shared VPN gateway)
 
 Confluence is only reachable over the corp VPN. Instead of running its own
