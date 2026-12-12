@@ -59,6 +59,7 @@ spec:
           environmentSecrets:
             - litellm-env-secret
             - playwright-mcp-auth
+            - music-assistant-mcp-auth
           proxy_config:
             model_list:
               - model_name: "nvidia_nim/*"
@@ -146,6 +147,15 @@ spec:
                 auth_value: "os.environ/HOME_ASSISTANT_TOKEN"
                 description: "Home Assistant (home) - device control and live state"
                 allow_all_keys: true
+              ma:
+                server_id: "music-assistant"
+                url: "http://192.168.99.89:8095/mcp/v1"
+                transport: "http"
+                auth_type: "bearer_token"
+                auth_value: "os.environ/MUSIC_ASSISTANT_MCP_TOKEN"
+                description: "Music Assistant (home) - music library and playback control"
+                allow_all_keys: false
+                available_on_public_internet: false
               yandex_direct:
                 url: "http://mcp-yandex-direct.mcp.svc.cluster.local:8000/mcp/yandex-direct"
                 transport: "http"
