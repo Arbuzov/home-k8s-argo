@@ -95,7 +95,7 @@ spec:
             enabled: true
             allow_sign_up: true
             auto_login: true
-            client_id: "457232950309-a0kkupkhttff9qcvcipdhpn8bd8fv948.apps.googleusercontent.com"
+            client_id: "457232950309-va0mscu4nbk3i73as9t3ou550rjoc463.apps.googleusercontent.com"
             scopes: "https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email"
             auth_url: https://accounts.google.com/o/oauth2/auth
             token_url: https://accounts.google.com/o/oauth2/token
