@@ -27,7 +27,8 @@ INTERNAL_TOKEN = os.environ['INTERNAL_TOKEN']
 WEBHOOK_TOKEN = os.environ['WEBHOOK_TOKEN']
 WEBHOOK_URL = os.environ['WEBHOOK_URL']
 SLOT = threading.BoundedSemaphore(1)
-FORMATS = {'mp3': 'MP3', 'wav': 'WAV', 'ogg': 'OGG_OPUS', 'opus': 'OGG_OPUS', 'm4a': 'MP3'}
+FORMATS = {'mp3': 'MP3', 'wav': 'WAV', 'ogg': 'OGG_OPUS', 'opus': 'OGG_OPUS', 'm4a': 'MP3', 'mp4': 'MP3'}
+CONVERT_EXTENSIONS = {'m4a', 'mp4'}
 if not all([AWS_KEY, AWS_SECRET, INTERNAL_TOKEN, WEBHOOK_TOKEN, WEBHOOK_URL]):
     raise RuntimeError('Missing service configuration')
 
@@ -96,7 +97,13 @@ def work(job, extension):
         if not 0 < duration <= 4 * 60 * 60:
             raise ValueError('Длительность записи должна быть не более 4 часов')
         target = source
-        if extension == 'm4a':
+        if extension in CONVERT_EXTENSIONS:
+            audio = subprocess.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+                                    '-select_streams', 'a:0', '-show_entries', 'stream=index',
+                                    '-of', 'csv=p=0', source], capture_output=True, text=True,
+                                   timeout=300, check=True)
+            if not audio.stdout.strip():
+                raise ValueError('В файле не найдена аудиодорожка')
             change(job, 'processing', 'Конвертируем запись')
             subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
                             '-i', source, '-map', '0:a:0', '-vn', '-c:a', 'libmp3lame', '-b:a', '96k',
@@ -104,7 +111,7 @@ def work(job, extension):
             target = converted
         if os.path.getsize(target) > MAX_FILE:
             raise ValueError('Файл после конвертации превышает 1 ГБ')
-        key = 'web-calls/' + job + ('.mp3' if extension == 'm4a' else '.' + extension)
+        key = 'web-calls/' + job + ('.mp3' if extension in CONVERT_EXTENSIONS else '.' + extension)
         change(job, 'processing', 'Загружаем запись в Object Storage')
         with db() as con:
             con.execute('UPDATE jobs SET object_key=? WHERE id=?', (key, job))
@@ -219,7 +226,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400, {'error': 'Некорректный запрос'})
         if not 0 < length <= MAX_FILE or extension not in FORMATS:
-            return self.reply(400, {'error': 'Поддерживаются MP3, WAV, OGG/Opus и M4A до 1 ГБ'})
+            return self.reply(400, {'error': 'Поддерживаются MP3, WAV, OGG/Opus, M4A и MP4 до 1 ГБ'})
         if not SLOT.acquire(blocking=False):
             return self.reply(503, {'error': 'Другая запись загружается или конвертируется. Попробуйте позже.'})
         job = secrets.token_hex(16)

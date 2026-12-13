@@ -1,7 +1,7 @@
 # Call upload
 
 The interface at `https://dev.whitediver.keenetic.link/calls/` accepts MP3,
-WAV, OGG/Opus and M4A up to 1,000,000,000 bytes and four hours. The existing
+WAV, OGG/Opus, M4A and MP4 up to 1,000,000,000 bytes and four hours. The existing
 Google oauth2-proxy authenticates the two approved accounts; ingress supplies
 the authenticated email, and jobs and downloads are scoped to that email.
 The internal callback is separately protected by a bearer token and is not
@@ -9,7 +9,7 @@ exposed by the ingress. The callback and webhook tokens belong in n8n
 credentials and the out-of-band `call-upload-secrets` Secret, not Git.
 
 The service streams uploads to a local persistent volume, validates duration,
-converts M4A to 96 kbit/s MP3 with the existing ARM64 FFmpeg image, and
+converts M4A and the first audio track of MP4 to 96 kbit/s MP3 with the existing ARM64 FFmpeg image, and
 streams the result to Yandex Object Storage. The browser never sends audio to
 n8n. Only one upload or preparation runs at a time; simultaneous uploads receive
 503. Kubernetes `local-ssd` retains the volume independently of the PVC. The
