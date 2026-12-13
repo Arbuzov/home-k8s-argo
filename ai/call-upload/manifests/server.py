@@ -7,6 +7,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import struct
 import subprocess
 import threading
 import time
@@ -47,6 +48,26 @@ def change(job, state, message='', transcript=None):
 
 def sign(key, msg):
     return hmac.new(key, msg.encode(), hashlib.sha256).digest()
+
+
+def duplicate_channels(filename, duration):
+    positions = [0] if duration < 30 else [0, max(0, duration / 2 - 5), max(0, duration - 10)]
+    active = 0
+    for position in positions:
+        result = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-ss', str(position),
+                                 '-protocol_whitelist', 'file,pipe', '-i', filename, '-map', '0:a:0',
+                                 '-t', '10', '-ar', '8000', '-ac', '2', '-f', 's16le', 'pipe:1'],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180, check=True)
+        energy = difference = count = 0
+        for left, right in struct.iter_unpack('<hh', result.stdout):
+            energy += left * left + right * right
+            difference += (left - right) ** 2
+            count += 1
+        if count and energy / count > 20_000:
+            active += 1
+            if difference / energy >= 0.0001:
+                return False
+    return active >= (1 if duration < 30 else 2)
 
 
 def s3_request(method, key, filename=None):
@@ -96,27 +117,37 @@ def work(job, extension):
         duration = float(info.stdout.strip())
         if not 0 < duration <= 4 * 60 * 60:
             raise ValueError('Длительность записи должна быть не более 4 часов')
+        audio = subprocess.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+                                '-select_streams', 'a:0', '-show_entries', 'stream=channels',
+                                '-of', 'csv=p=0', source], capture_output=True, text=True,
+                               timeout=300, check=True)
+        if not audio.stdout.strip():
+            raise ValueError('В файле не найдена аудиодорожка')
+        input_channels = int(audio.stdout.strip())
+        downmix = input_channels == 2 and duplicate_channels(source, duration)
         target = source
-        if extension in CONVERT_EXTENSIONS:
-            audio = subprocess.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe',
-                                    '-select_streams', 'a:0', '-show_entries', 'stream=index',
-                                    '-of', 'csv=p=0', source], capture_output=True, text=True,
-                                   timeout=300, check=True)
-            if not audio.stdout.strip():
-                raise ValueError('В файле не найдена аудиодорожка')
+        if extension in CONVERT_EXTENSIONS or downmix:
             change(job, 'processing', 'Конвертируем запись')
             subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
                             '-i', source, '-map', '0:a:0', '-vn', '-c:a', 'libmp3lame', '-b:a', '96k',
+                            '-ac', str(1 if downmix else min(input_channels, 2)),
                             '-threads', '1', '-y', converted], capture_output=True, timeout=3600, check=True)
             target = converted
         if os.path.getsize(target) > MAX_FILE:
             raise ValueError('Файл после конвертации превышает 1 ГБ')
-        key = 'web-calls/' + job + ('.mp3' if extension in CONVERT_EXTENSIONS else '.' + extension)
+        channels_info = subprocess.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+                                        '-select_streams', 'a:0', '-show_entries', 'stream=channels',
+                                        '-of', 'csv=p=0', target], capture_output=True, text=True,
+                                       timeout=300, check=True)
+        channels = int(channels_info.stdout.strip())
+        if channels < 1:
+            raise ValueError('В файле не найдена аудиодорожка')
+        key = 'web-calls/' + job + ('.mp3' if extension in CONVERT_EXTENSIONS or downmix else '.' + extension)
         change(job, 'processing', 'Загружаем запись в Object Storage')
         with db() as con:
             con.execute('UPDATE jobs SET object_key=? WHERE id=?', (key, job))
         s3_request('PUT', key, target)
-        body = json.dumps({'jobId': job, 'key': key, 'format': FORMATS[extension]}).encode()
+        body = json.dumps({'jobId': job, 'key': key, 'format': 'MP3' if downmix else FORMATS[extension], 'channels': channels}).encode()
         request = urllib.request.Request(WEBHOOK_URL, data=body, method='POST',
                                          headers={'Content-Type': 'application/json',
                                                   'Authorization': 'Bearer ' + WEBHOOK_TOKEN})
@@ -170,7 +201,7 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r'/calls/api/jobs/([0-9a-f]{32})/download', path)
         if match:
             with db() as con:
-                row = con.execute('SELECT transcript,object_key FROM jobs WHERE id=? AND owner=? AND state=?', (match[1], owner, 'done')).fetchone()
+                row = con.execute('SELECT transcript,object_key,extra_object_key FROM jobs WHERE id=? AND owner=? AND state=?', (match[1], owner, 'done')).fetchone()
             if not row:
                 return self.reply(404, {'error': 'Результат не найден'})
             data = row['transcript'].encode('utf-8')
@@ -181,11 +212,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(data)
-            if row['object_key']:
+            cleanup_queries = {
+                'object_key': 'UPDATE jobs SET object_key=NULL WHERE id=? AND object_key=?',
+                'extra_object_key': 'UPDATE jobs SET extra_object_key=NULL WHERE id=? AND extra_object_key=?',
+            }
+            for field in ('object_key', 'extra_object_key'):
+                if not row[field]:
+                    continue
                 try:
-                    s3_request('DELETE', row['object_key'])
+                    s3_request('DELETE', row[field])
                     with db() as con:
-                        con.execute('UPDATE jobs SET object_key=NULL WHERE id=?', (match[1],))
+                        con.execute(cleanup_queries[field], (match[1], row[field]))
                 except Exception as exc:
                     print('Object cleanup failed:', type(exc).__name__, flush=True)
             return
@@ -267,6 +304,9 @@ if __name__ == '__main__':
     os.makedirs(ROOT, exist_ok=True)
     with db() as con:
         con.execute('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,owner TEXT NOT NULL,name TEXT NOT NULL,state TEXT NOT NULL,message TEXT NOT NULL,created INTEGER NOT NULL,updated INTEGER NOT NULL,transcript TEXT,object_key TEXT)')
+        columns = {row[1] for row in con.execute('PRAGMA table_info(jobs)')}
+        if 'extra_object_key' not in columns:
+            con.execute('ALTER TABLE jobs ADD COLUMN extra_object_key TEXT')
         con.execute("UPDATE jobs SET state='error',message='Обработка прервана перезапуском сервиса' WHERE state IN ('queued','processing')")
     for entry in os.listdir(ROOT):
         if re.fullmatch(r'[0-9a-f]{32}\.(input|mp3)', entry):
