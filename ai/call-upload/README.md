@@ -15,6 +15,12 @@ n8n. The service probes the number of audio channels after conversion: SpeechKit
 speaker labeling is enabled for mono and disabled for multichannel recordings,
 because its labeling supports only mono. Multichannel results use channel tags;
 those identify speakers only when the recording separates speakers by channel.
+The service samples the beginning, middle and end of stereo recordings and
+downmixes near-identical channels to mono before recognition. Quiet samples do
+not count toward the comparison. This avoids duplicate transcripts while
+allowing SpeechKit to distinguish voices in a mixed mono recording. Stereo with
+distinct channels remains stereo. When a retry needs an additional converted
+object, both objects are removed after the transcript is downloaded.
 Only one upload or preparation runs at a time; simultaneous uploads receive
 503. Kubernetes `local-ssd` retains the volume independently of the PVC. The
 database and pending uploads live on that volume. An interrupted local upload
