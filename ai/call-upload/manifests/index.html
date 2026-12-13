@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Расшифровка звонков</title>
+  <style>
+    body{font:16px system-ui,sans-serif;max-width:760px;margin:3rem auto;padding:0 1rem;background:#f7f8fa;color:#17212d}main{background:white;border-radius:14px;padding:1.5rem;box-shadow:0 2px 12px #1b253014}h1{font-size:1.6rem}button{background:#2457d6;color:white;border:0;border-radius:8px;padding:.75rem 1rem;cursor:pointer}button:disabled{opacity:.55}input{display:block;margin:1rem 0}progress{width:100%;margin-top:1rem}li{padding:1rem 0;border-bottom:1px solid #ddd;overflow-wrap:anywhere}li span{display:block;color:#5b6570;margin-top:.25rem}a{display:inline-block;margin-top:.5rem}#message{min-height:1.5rem;color:#8b2731}
+  </style>
+</head>
+<body><main>
+  <h1>Расшифровка звонков</h1>
+  <p>Выберите запись до 1 ГБ и 4 часов. Поддерживаются MP3, WAV, OGG/Opus и M4A.</p>
+  <form id="upload"><input id="file" type="file" accept=".mp3,.wav,.ogg,.opus,.m4a" required><button>Загрузить запись</button></form>
+  <progress id="progress" max="100" value="0" hidden></progress>
+  <p id="message" role="status"></p>
+  <p>После загрузки страницу можно закрыть. Готовые расшифровки появятся здесь.</p>
+  <h2>Мои записи</h2><ul id="jobs"></ul>
+</main><script>
+const form=document.querySelector('#upload'),file=document.querySelector('#file'),progress=document.querySelector('#progress'),message=document.querySelector('#message'),jobs=document.querySelector('#jobs');
+async function refresh(){
+  try{const response=await fetch('/calls/api/jobs',{cache:'no-store'});if(!response.ok)throw Error('Не удалось получить список записей');const data=await response.json();jobs.replaceChildren();
+    for(const job of data){const item=document.createElement('li'),name=document.createElement('strong'),status=document.createElement('span');name.textContent=job.name;status.textContent=job.message;item.append(name,status);if(job.state==='done'){const link=document.createElement('a');link.href='/calls/api/jobs/'+job.id+'/download';link.textContent='Скачать расшифровку';item.append(link)}jobs.append(item)}
+  }catch(error){message.textContent=error.message}
+}
+form.addEventListener('submit',event=>{event.preventDefault();const audio=file.files[0];if(!audio)return;if(audio.size>1000000000){message.textContent='Файл больше 1 ГБ';return}const button=form.querySelector('button');button.disabled=true;progress.hidden=false;progress.value=0;message.textContent='Загружаем запись…';const xhr=new XMLHttpRequest();xhr.open('POST','/calls/api/jobs');xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.setRequestHeader('X-File-Name',encodeURIComponent(audio.name));xhr.upload.onprogress=e=>{if(e.lengthComputable)progress.value=Math.round(e.loaded/e.total*100)};xhr.onload=()=>{button.disabled=false;progress.hidden=true;let result={};try{result=JSON.parse(xhr.responseText)}catch{}message.textContent=xhr.status===202?'Запись загружена. Обработка продолжится в фоне.':result.error||'Не удалось загрузить запись';if(xhr.status===202){form.reset();refresh()}};xhr.onerror=()=>{button.disabled=false;progress.hidden=true;message.textContent='Соединение прервано. Проверьте список записей перед повторной загрузкой.'};xhr.send(audio)});
+refresh();setInterval(refresh,15000);
+</script></body></html>

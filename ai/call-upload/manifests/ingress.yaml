@@ -1,0 +1,26 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: call-upload
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.mcp.svc.cluster.local/oauth2/auth
+    nginx.ingress.kubernetes.io/auth-signin: https://notes.whitediver.keenetic.link/oauth2/start?rd=https://$host$escaped_request_uri
+    nginx.ingress.kubernetes.io/auth-response-headers: X-Auth-Request-Email
+    nginx.ingress.kubernetes.io/proxy-body-size: 1000m
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: dev.whitediver.keenetic.link
+      http:
+        paths:
+          - path: /calls
+            pathType: Prefix
+            backend:
+              service:
+                name: call-upload
+                port:
+                  number: 8080
