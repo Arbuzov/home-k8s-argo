@@ -239,15 +239,21 @@ class Handler(BaseHTTPRequestHandler):
             with db() as con:
                 con.execute('INSERT INTO jobs(id,owner,name,state,message,created,updated) VALUES(?,?,?,?,?,?,?)',
                             (job, owner, name[:255], 'queued', 'Загружено', now, now))
-            threading.Thread(target=work, args=(job, extension), daemon=True).start()
-            return self.reply(202, {'id': job})
-        except (OSError, EOFError, TimeoutError) as exc:
+        except (OSError, EOFError, TimeoutError, sqlite3.Error) as exc:
             try:
                 os.remove(target)
             except FileNotFoundError:
                 pass
             SLOT.release()
             return self.reply(400, {'error': str(exc)})
+        try:
+            threading.Thread(target=work, args=(job, extension), daemon=True).start()
+        except RuntimeError:
+            os.remove(target)
+            change(job, 'error', 'Не удалось запустить обработку')
+            SLOT.release()
+            return self.reply(503, {'error': 'Не удалось запустить обработку'})
+        return self.reply(202, {'id': job})
 
 
 if __name__ == '__main__':
