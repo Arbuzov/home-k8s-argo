@@ -21,6 +21,11 @@ not count toward the comparison. This avoids duplicate transcripts while
 allowing SpeechKit to distinguish voices in a mixed mono recording. Stereo with
 distinct channels remains stereo. When a retry needs an additional converted
 object, both objects are removed after the transcript is downloaded.
+Publish the n8n workflow before deploying the channel-aware service. During a
+rolling transition, the workflow treats requests without a channel count as
+multichannel to avoid rejecting stereo input; these legacy requests do not get
+mono speaker labeling. SpeechKit returns channel tags for stereo without an
+additional channel-tagging setting.
 Only one upload or preparation runs at a time; simultaneous uploads receive
 503. Kubernetes `local-ssd` retains the volume independently of the PVC. The
 database and pending uploads live on that volume. An interrupted local upload

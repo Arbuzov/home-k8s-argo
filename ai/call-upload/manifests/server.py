@@ -128,11 +128,10 @@ def work(job, extension):
         target = source
         if extension in CONVERT_EXTENSIONS or downmix:
             change(job, 'processing', 'Конвертируем запись')
-            command = ['ffmpeg', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
-                       '-i', source, '-map', '0:a:0', '-vn', '-c:a', 'libmp3lame', '-b:a', '96k']
-            if downmix:
-                command += ['-ac', '1']
-            subprocess.run(command + ['-threads', '1', '-y', converted], capture_output=True, timeout=3600, check=True)
+            subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+                            '-i', source, '-map', '0:a:0', '-vn', '-c:a', 'libmp3lame', '-b:a', '96k',
+                            '-ac', str(1 if downmix else min(input_channels, 2)),
+                            '-threads', '1', '-y', converted], capture_output=True, timeout=3600, check=True)
             target = converted
         if os.path.getsize(target) > MAX_FILE:
             raise ValueError('Файл после конвертации превышает 1 ГБ')
@@ -213,13 +212,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()
             self.wfile.write(data)
+            cleanup_queries = {
+                'object_key': 'UPDATE jobs SET object_key=NULL WHERE id=? AND object_key=?',
+                'extra_object_key': 'UPDATE jobs SET extra_object_key=NULL WHERE id=? AND extra_object_key=?',
+            }
             for field in ('object_key', 'extra_object_key'):
                 if not row[field]:
                     continue
                 try:
                     s3_request('DELETE', row[field])
                     with db() as con:
-                        con.execute('UPDATE jobs SET ' + field + '=NULL WHERE id=? AND ' + field + '=?', (match[1], row[field]))
+                        con.execute(cleanup_queries[field], (match[1], row[field]))
                 except Exception as exc:
                     print('Object cleanup failed:', type(exc).__name__, flush=True)
             return
