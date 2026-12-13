@@ -11,7 +11,11 @@ credentials and the out-of-band `call-upload-secrets` Secret, not Git.
 The service streams uploads to a local persistent volume, validates duration,
 converts M4A and the first audio track of MP4 to 96 kbit/s MP3 with the existing ARM64 FFmpeg image, and
 streams the result to Yandex Object Storage. The browser never sends audio to
-n8n. Only one upload or preparation runs at a time; simultaneous uploads receive
+n8n. The service probes the number of audio channels after conversion: SpeechKit
+speaker labeling is enabled for mono and disabled for multichannel recordings,
+because its labeling supports only mono. Multichannel results use channel tags;
+those identify speakers only when the recording separates speakers by channel.
+Only one upload or preparation runs at a time; simultaneous uploads receive
 503. Kubernetes `local-ssd` retains the volume independently of the PVC. The
 database and pending uploads live on that volume. An interrupted local upload
 or conversion is marked failed on restart; SpeechKit operations already

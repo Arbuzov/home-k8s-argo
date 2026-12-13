@@ -111,12 +111,19 @@ def work(job, extension):
             target = converted
         if os.path.getsize(target) > MAX_FILE:
             raise ValueError('Файл после конвертации превышает 1 ГБ')
+        channels_info = subprocess.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+                                        '-select_streams', 'a:0', '-show_entries', 'stream=channels',
+                                        '-of', 'csv=p=0', target], capture_output=True, text=True,
+                                       timeout=300, check=True)
+        channels = int(channels_info.stdout.strip())
+        if channels < 1:
+            raise ValueError('В файле не найдена аудиодорожка')
         key = 'web-calls/' + job + ('.mp3' if extension in CONVERT_EXTENSIONS else '.' + extension)
         change(job, 'processing', 'Загружаем запись в Object Storage')
         with db() as con:
             con.execute('UPDATE jobs SET object_key=? WHERE id=?', (key, job))
         s3_request('PUT', key, target)
-        body = json.dumps({'jobId': job, 'key': key, 'format': FORMATS[extension]}).encode()
+        body = json.dumps({'jobId': job, 'key': key, 'format': FORMATS[extension], 'channels': channels}).encode()
         request = urllib.request.Request(WEBHOOK_URL, data=body, method='POST',
                                          headers={'Content-Type': 'application/json',
                                                   'Authorization': 'Bearer ' + WEBHOOK_TOKEN})
