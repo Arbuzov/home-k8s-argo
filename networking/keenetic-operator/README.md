@@ -56,9 +56,9 @@ land and the manager pod stays in `CreateContainerConfigError`.
   kept banning the client for 15 minutes at a time, taking the web panel down with it.
 - `replicaCount` is not set: the chart default, 1. It was held at 0 from 2026-08-30 to
   2026-10-12 — see the next section for why the zone alone did not fix it.
-- `nodeSelector` — pinned to `kube-master` like the other singletons. Leader election
-  means a second replica would be safe, but only one ever writes to the router, so
-  there is nothing to gain from spreading it.
+- `nodeSelector` pins the operator to `kube-worker-1`, where pods can reach the
+  router over SSH. Connections from `kube-master` timed out in December 2026.
+  The operator runs one replica and uses leader election.
 
 ## CRDs are applied by hand
 

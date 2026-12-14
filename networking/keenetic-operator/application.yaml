@@ -21,7 +21,7 @@ spec:
           upstreamPort: 443
           keenDNSZone: "whitediver.keenetic.link"
         nodeSelector:
-          kubernetes.io/hostname: kube-master
+          kubernetes.io/hostname: kube-worker-1
   destination:
     server: https://kubernetes.default.svc
     namespace: keenetic-operator
