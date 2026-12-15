@@ -9,7 +9,7 @@ spec:
   project: apps
   source:
     repoURL: https://unknowniq.github.io/helm-charts/
-    targetRevision: 1.8.9
+    targetRevision: 1.8.10
     helm:
       values: |
         env:
