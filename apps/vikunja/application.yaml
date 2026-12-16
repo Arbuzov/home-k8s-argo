@@ -15,10 +15,9 @@ spec:
       values: |-
         vikunja:
           image:
-            repository: vikunja/vikunja
-            tag: "latest"
+            repository: docker.io/arbuzov/vikunja
+            tag: "pr-4678-583333314@sha256:15f930a240573e378d551058d4bf0fd0fb041d760182efb89cc5d1e5a667f394"
 
-          # Avoid kube-worker-2 while its container runtime / SMB CSI is unhealthy.
           affinity:
             nodeAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:
@@ -54,6 +53,7 @@ spec:
               storageClass: smb
 
           env:
+            VIKUNJA_SERVICE_ADDITIONALLINKPROTOCOLS: "codex"
             VIKUNJA_DATABASE_TYPE: "postgres"
             VIKUNJA_DATABASE_HOST: "vikunja-pg-rw"
             VIKUNJA_DATABASE_DATABASE: "vikunja"
