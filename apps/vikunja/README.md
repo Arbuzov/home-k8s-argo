@@ -1,18 +1,40 @@
 # vikunja
 
-Self-hosted task manager. Deployed from the official Helm chart
-(`ghcr.io/go-vikunja/helm-chart`, **chart** version `v2.0.2` — that's the
-chart tag, not the app version; latest as of Jun 2026. Note the upstream
-OCI tags are inconsistent: `1.0.0`/`1.1.0`/`2.0.0` have no prefix, but the
-newest is `v2.0.2` *with* a leading `v` — `targetRevision` must match the
-tag exactly). The `vikunja/vikunja`
-image is multi-arch (arm64 included). The **app** version is decoupled from the
-chart version: the manifest pins `image.tag: "latest"` (Vikunja `v2.3.0` at time
-of writing), so the running app can be newer than the chart's pinned default —
-that's why the OIDC notes below refer to `v2.3.0`, not the chart's `v2.0.2`.
+The official Vikunja Helm chart `2.6.0` deploys a Linux ARM64 build of
+[PR #4678](https://github.com/go-vikunja/vikunja/pull/4678) at
+[583333314](https://github.com/Arbuzov/vikunja/commit/583333314b73df11cf9352bdba47c0a7f5a19f4c).
+The chart takes all application values under `vikunja:`. It joins the image
+repository and tag with a colon, so the tag includes the manifest digest
+to keep restarts on the same build. Update the tag and digest together
+when replacing the image.
 
-Everything in `helm.values` nests under the `vikunja:` key — that's how
-this chart is structured.
+## Links to Codex threads
+
+`VIKUNJA_SERVICE_ADDITIONALLINKPROTOCOLS=codex` lets the bundled web editor
+keep links such as `codex://threads/<id>` in task and project descriptions.
+The setting travels with the image in the pod template. Only add trusted
+schemes. Opening a thread requires a registered Codex handler on the client.
+
+After a rollout, check the build at `/api/v1/info` and look for
+`window.ADDITIONAL_LINK_PROTOCOLS = ["codex"]` in the served HTML. Save a
+link and reload the task to verify that the editor preserves its target.
+
+This build includes two migrations since v2.8.0. One pads reminder times to
+`HH:MM` and the other indexes `teams.external_id`. Verify a fresh database
+dump before upgrading.
+
+To roll back the application, remove `VIKUNJA_SERVICE_ADDITIONALLINKPROTOCOLS`
+and switch back to the official repository in GitOps. Replace the entire
+`vikunja.image` block with the previous repository and digest together.
+
+```yaml
+image:
+  repository: vikunja/vikunja
+  tag: "2.8.0@sha256:35d937baf3b5d5803bed6b9e11d007448b7b536df9e4346dc35551e1072636c3"
+```
+
+Changing images leaves the migrations in place. Restoring a dump would
+discard later writes, so keep database recovery a separate decision.
 
 ## Storage
 
@@ -20,11 +42,11 @@ Both volumes use the dynamic `storageClass: smb` (CSI driver
 `smb.csi.k8s.io`, backed by the in-cluster samba server at
 `192.168.99.44`, see [storage/smb](../../storage/smb/README.md)):
 
-- `database` → `/db`, the SQLite file (`/db/vikunja.db`)
+- `database` → `/db`, retained from the SQLite setup. The live database is PostgreSQL.
 - `data` → `/app/vikunja/files`, task attachments
 
-Because storage is network-backed, the app is **not** pinned to a node
-(no `nodeSelector`) — the pod can schedule anywhere.
+The application can use any node except `kube-worker-2`. The affinity rule
+keeps it off that node after container runtime and SMB CSI failures.
 
 Two things are required to make this work — both learned the hard way:
 
@@ -300,8 +322,7 @@ longer an `application.local.yaml`. To rotate, update the Secret and
 `kubectl rollout restart deploy/vikunja -n vikunja`.
 
 > ⚠️ Env-onto-map binding for OIDC providers needs a Vikunja build with
-> the Jan-2025 fix (the manifest pins `image.tag: "latest"`, which is
-> new enough). After deploy, verify a Google sign-in round-trip works.
+> the Jan-2025 fix. After deploy, verify a Google sign-in round-trip works.
 
 ## Ingress & public access
 
