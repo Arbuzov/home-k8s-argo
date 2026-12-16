@@ -23,19 +23,25 @@ This build includes two migrations since v2.8.0. One pads reminder times to
 `HH:MM` and the other indexes `teams.external_id`. Take and verify a fresh
 PostgreSQL dump before upgrading.
 
-**Before rolling back**, preserve the targets of any `codex://` links.
-The v2.8.0 editor can strip these targets when it saves a description.
-Avoid editing affected tasks and projects until protocol support is restored.
+**Before rolling back**, pause description edits and automated writers.
+Set `vikunja.controller.replicas: 0` in GitOps and wait for the application
+pod to terminate. Leave CloudNativePG running. Take a fresh PostgreSQL
+dump from `vikunja-pg-rw` and verify that it contains the current
+`codex://` targets.
 
-To roll back the application, remove `VIKUNJA_SERVICE_ADDITIONALLINKPROTOCOLS`
-and switch back to the official repository in GitOps. Replace the entire
-`vikunja.image` block with the previous repository and digest together.
+In a second GitOps change, remove the temporary replica override and
+`VIKUNJA_SERVICE_ADDITIONALLINKPROTOCOLS`. Switch back to the official
+repository by replacing the entire `vikunja.image` block.
 
 ```yaml
 image:
   repository: vikunja/vikunja
   tag: "2.8.0@sha256:35d937baf3b5d5803bed6b9e11d007448b7b536df9e4346dc35551e1072636c3"
 ```
+
+The v2.8.0 editor can strip these links on save. Keep affected descriptions
+read-only for users and automations until protocol support returns. Check
+the links against the backup before resuming those edits.
 
 Changing images leaves the migrations in place. Restoring a dump would
 discard later writes, so keep database recovery a separate decision.
