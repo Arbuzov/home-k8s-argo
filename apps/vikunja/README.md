@@ -20,8 +20,12 @@ After a rollout, check the build at `/api/v1/info` and look for
 link and reload the task to verify that the editor preserves its target.
 
 This build includes two migrations since v2.8.0. One pads reminder times to
-`HH:MM` and the other indexes `teams.external_id`. Verify a fresh database
-dump before upgrading.
+`HH:MM` and the other indexes `teams.external_id`. Take and verify a fresh
+PostgreSQL dump before upgrading.
+
+**Before rolling back**, preserve the targets of any `codex://` links.
+The v2.8.0 editor can strip these targets when it saves a description.
+Avoid editing affected tasks and projects until protocol support is restored.
 
 To roll back the application, remove `VIKUNJA_SERVICE_ADDITIONALLINKPROTOCOLS`
 and switch back to the official repository in GitOps. Replace the entire
@@ -38,9 +42,7 @@ discard later writes, so keep database recovery a separate decision.
 
 ## Storage
 
-Both volumes use the dynamic `storageClass: smb` (CSI driver
-`smb.csi.k8s.io`, backed by the in-cluster samba server at
-`192.168.99.44`, see [storage/smb](../../storage/smb/README.md)):
+The application mounts two volumes from the [SMB storage class](../../storage/smb/README.md).
 
 - `database` → `/db`, retained from the SQLite setup. The live database is PostgreSQL.
 - `data` → `/app/vikunja/files`, task attachments
@@ -48,45 +50,21 @@ Both volumes use the dynamic `storageClass: smb` (CSI driver
 The application can use any node except `kube-worker-2`. The affinity rule
 keeps it off that node after container runtime and SMB CSI failures.
 
-Two things are required to make this work — both learned the hard way:
-
-1. **Run as uid/gid 999.** The `smb` StorageClass mounts cifs with
-   `uid=999,gid=999,dir_mode=0700,file_mode=0600` — cifs ownership is
-   fixed by mount options, not the filesystem, so `fsGroup` alone can't
-   help. The container's default user is uid 1000, which gets
-   `permission denied` on `/db` and `/app/vikunja/files`. Hence the
-   `podSecurityContext`/`securityContext` with `runAsUser: 999`,
-   `runAsGroup: 999`.
-
-2. **`nobrl` on the `smb` StorageClass.** SQLite takes POSIX byte-range
-   (fcntl) locks; over cifs those fail and Vikunja dies at startup with
-   `Migration failed: database is locked`. The shared `smb`
-   StorageClass was given the `nobrl` mount option (cifs skips
-   byte-range lock requests → locking becomes local, fine for a single
-   replica). `mountOptions` are immutable, so the class was recreated;
-   existing PVs keep their baked-in options, only new PVCs get `nobrl`.
-   The `smb` class is a live, hand-managed cluster resource (not in this
-   repo). Its current options:
-   `vers=3.1.1,serverino,uid=999,gid=999,dir_mode=0700,file_mode=0600,actimeo=1,nobrl`.
-
-> ⚠️ **SQLite on SMB.** Even with `nobrl`, SQLite over a network
-> filesystem can still corrupt on network blips. This deployment accepts
-> that trade-off to keep storage fully dynamic and the pod un-pinned. If
-> you ever see DB corruption, move `database` back to `local-path`
-> (node-pinned) or migrate to Postgres on SMB (see `ai/n8n` for the
-> Postgres-on-SMB pattern). Keep it to a **single replica** — `nobrl`
-> makes locking local, so concurrent writers would corrupt the DB.
+Run the application as UID and GID 999. The SMB mount fixes ownership at
+`uid=999,gid=999` with directory mode `0700` and file mode `0600`. The
+image defaults to UID 1000, which cannot write attachments on this mount.
 
 ## Database — CloudNativePG (migrated from SQLite-on-SMB, 2026-07)
 
-The DB moved off the fragile SQLite-on-CIFS setup above onto a **CloudNativePG**
-`Cluster` (`vikunja-pg`, operator in `cnpg-system`) — resolving the corruption
-risk the warning above called out. `vikunja.env` now sets
-`VIKUNJA_DATABASE_TYPE: postgres` + host `vikunja-pg-rw`, user/db `vikunja`,
-`sslmode: disable`, password from Secret `vikunja-db`. The old `database` PVC
-(SQLite `/db/vikunja.db`) is **kept mounted but unused** as a rollback net;
-rollback = revert the env to `sqlite`/`/db/vikunja.db`. The `data` PVC
-(attachments) stays on `smb` — it's plain files, no SQLite fragility.
+CloudNativePG manages `vikunja-pg`. The application connects to the
+`vikunja` database at `vikunja-pg-rw` as `vikunja`, with the password from
+the `vikunja-db` Secret. Keep these PostgreSQL settings during image
+rollback. The retained SQLite file predates subsequent writes.
+
+The previous SQLite setup relied on `nobrl` and a single writer because
+CIFS byte-range locks failed on that volume. PostgreSQL uses a separate
+volume. The application still runs one replica with the `Recreate`
+strategy, so an image change briefly interrupts access.
 
 Storage until 2026-09-15 mirrored n8n/litellm: CNPG runs Postgres as **uid 26**, cluster
 `local-path` was unusable (exfat/tmpfs), so a **static `local` PV on the ext4
@@ -263,7 +241,7 @@ a single Google provider. The web UI shows only "Sign in with Google".
 - The provider **map key** (`google`) is what forms the
   `/auth/openid/google` callback path.
 
-> ⚠️ **Config format gotcha.** Modern Vikunja (this is `v2.3.0`) takes
+> ⚠️ **Config format gotcha.** The pinned build takes
 > `auth.openid.providers` as a **map keyed by provider id**, *not* a list.
 > The old `providers: - name: Google` array logs `It looks like your
 > openid configuration is in the wrong format` and silently yields zero
