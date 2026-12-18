@@ -13,25 +13,14 @@ dashboard settings remain shared. Image responses are private and not cached.
 
 ## Version pinning
 
-Two lines carry the version and they are **independent** — bump both or the
-bump is a no-op:
+To upgrade or roll back Homepage, change `image.tag` in the inline Helm
+values in [application.yaml](application.yaml). The explicit tag overrides
+the chart's `appVersion`, so updating `spec.source.targetRevision` alone
+only updates the UnknownIQ chart. Check the image in the rendered Deployment
+because the `app.kubernetes.io/version` label follows the chart's `appVersion`.
 
-- `spec.source.targetRevision` — the UnknownIQ chart version
-- `helm.values.image.tag` — the app image
-
-The chart resolves the image as
-`{{- $tag := .Values.image.tag | default .Chart.AppVersion -}}`, so an explicit
-`tag:` always wins over the chart's `appVersion`. Raising `targetRevision`
-alone leaves the pod on the old image while the `app.kubernetes.io/version`
-label advertises the new one.
-
-The pin runs deliberately ahead of the chart: chart 1.8.8 (still the latest)
-ships `appVersion` `v2.2.0`, while the app is pinned to `v2.7.0` (the same
-shape as the earlier 1.8.4 + `v1.13.2` pair).
-Keeping the tag explicit also makes rollback a one-line edit. Do **not** drop
-the `tag:` line to inherit `appVersion` — that leaves a bare `image:` key and
-the render fails with a nil-pointer (`ComparisonError` in Argo CD); set
-`tag: ""` if inheritance is ever actually wanted.
+Keep the tag explicit for one-line rollbacks. To inherit `appVersion`, use
+`tag: ""`. Leaving a bare `image:` key causes a Helm rendering error.
 
 ## Service tiles
 
