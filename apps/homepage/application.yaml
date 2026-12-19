@@ -48,13 +48,13 @@ spec:
             color: gray
             target: _self
             layout:
-              - Developer:
-                  style: column
-                  columns: 1
               - Home:
                   style: column
                   columns: 1
               - System:
+                  style: column
+                  columns: 1
+              - Developer:
                   style: column
                   columns: 1
               - News:
@@ -69,15 +69,15 @@ spec:
               - "Grafana (work)":
                 - icon: https://upload.wikimedia.org/wikipedia/commons/thumb/3/3b/Grafana_icon.svg/250px-Grafana_icon.svg.png
                   href: "{{HOMEPAGE_VAR_WORK_GRAFANA_URL}}"
+              - "Jira (work)":
+                - icon: jira.png
+                  href: "{{HOMEPAGE_VAR_WORK_JIRA_URL}}"
               - "GitLab (work)":
                 - icon: https://about.gitlab.com/images/press/gitlab-logo-500-rgb.png
                   href: "{{HOMEPAGE_VAR_WORK_GITLAB_URL}}"
               - "Jenkins (work)":
                 - icon: jenkins.png
                   href: "{{HOMEPAGE_VAR_WORK_JENKINS_URL}}"
-              - "Jira (work)":
-                - icon: jira.png
-                  href: "{{HOMEPAGE_VAR_WORK_JIRA_URL}}"
               - "Github Arbuzov":
                 - icon: https://github.com/favicon.ico
                   href: https://github.com/arbuzov
@@ -107,6 +107,10 @@ spec:
                     icon: sh-litellm.svg
                     description: LLM proxy
                     href: https://litellm.whitediver.keenetic.link/ui
+                - Vikunja:
+                    icon: vikunja.png
+                    description: Tasks
+                    href: https://tasks.whitediver.keenetic.link/
                 - n8n:
                     icon: n8n.png
                     description: Workflow automation
@@ -115,10 +119,6 @@ spec:
                     icon: obsidian.png
                     description: Obsidian notes
                     href: https://notes.whitediver.keenetic.link/
-                - Vikunja:
-                    icon: vikunja.png
-                    description: Tasks
-                    href: https://tasks.whitediver.keenetic.link/
                 - Home assistant:
                     icon: home-assistant.png
                     description: Smart home
