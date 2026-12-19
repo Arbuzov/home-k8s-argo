@@ -34,15 +34,14 @@ widgets that need an API key/token are provisioned out-of-band via the
 actually deployed on that host) and Calibre-Web; jellyfin + photoprism are
 held back via `media/bootstrap.yaml` and not deployed.
 
-Group order in `settings.layout` (News → Developer → System → Home →
-Multimedia) and tile order inside each group are click-driven: most-clicked
-first, per the `homepage-clicks` Grafana dashboard fed by the tracking below.
-The bookmark groups (`News`, `Developer`) are deliberately listed in
-`settings.layout` — without an entry there Homepage renders bookmarks at the
-bottom of the page, yet they take the majority of clicks. `Multimedia` is
-`initiallyCollapsed` (zero clicks so far). Argo CD keeps its high slot
-despite few clicks because its value is the glanceable status widget, not
-the link itself.
+Use the `homepage-clicks` dashboard to compare recent usage with the
+previous month before reordering groups or tiles. The layout is shared
+across accounts. Keep the bookmark groups (`Developer` and `News`) in
+`settings.layout` so they appear alongside the service groups.
+
+Home and System lead the layout based on recent usage. Argo CD stays
+first in System because its status counters are useful without a click.
+Multimedia starts collapsed to save space for more frequently used links.
 
 ## Tile sizing
 
