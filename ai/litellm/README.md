@@ -363,6 +363,35 @@ Long recordings can only come from **in-cluster** clients
 (`litellm.litellm.svc.cluster.local:4000`). Through the public ingress they hit
 the 600 s `proxy-read-timeout` ([Ingress timeouts](#ingress-timeouts--slow-reasoning-models)).
 
+### Codex quota
+
+[The Codex collector](db/codex-quota.yaml) runs every 15 minutes on ARM64.
+It asks the local Codex app server for `account/rateLimits/read` over stdio.
+It never opens a listener, runs a model or consumes a reset. The weekly
+window is identified by duration. A missing weekly window fails the job.
+The `codex_quota` measurement in InfluxDB database `litellm` contains
+numeric usage, remaining percentage, reset and sample times, and optional
+extra balance and available resets. Grafana uses the same measurement on
+`litellm-usage` and `litellm-model-health`. Keep the Windows writer disabled
+while Kubernetes is collecting.
+
+The dedicated `codex-quota` claim on local SSD stores the CLI and its own
+ChatGPT session. Restrict volume access and pod exec as for credentials.
+Losing this disk requires a new login. The claim is retained on pruning.
+When upgrading, update the exact ARM64 npm package version, archive
+integrity and executable digest together. Allow space for the previous
+binary during installation.
+
+For initial setup or renewal, pause scheduled collection and wait for
+any active run to finish. Start a temporary pod from the job template
+in the same namespace with the same user, mounts and environment. Replace
+the collector entry point with a short sleep and use interactive exec.
+If the binary is missing, run the embedded Python up to and including
+`install()` first. Run the versioned executable under `/state` with
+`login --device-auth`. Confirm the requested account in ChatGPT.
+Never put session files or device codes in Git or pod logs. Remove the
+temporary pod, resume the schedule and verify a fresh Grafana timestamp.
+
 ### Copilot AI credits
 
 [The credit collector](db/copilot-credits-cronjob.yaml) reads the GitHub

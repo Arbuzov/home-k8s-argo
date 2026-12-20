@@ -1,0 +1,222 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: codex-quota
+  namespace: litellm
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-ssd
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: codex-quota
+  namespace: litellm
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 480
+      ttlSecondsAfterFinished: 172800
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/arch: arm64
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+            - name: state
+              persistentVolumeClaim:
+                claimName: codex-quota
+            - name: tmp
+              emptyDir: {}
+          containers:
+            - name: collect
+              image: python:3.12-slim
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 64Mi
+                limits:
+                  cpu: "1"
+                  memory: 320Mi
+              volumeMounts:
+                - name: state
+                  mountPath: /state
+                - name: tmp
+                  mountPath: /tmp
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: CODEX_HOME
+                  value: /state/session
+                - name: CODEX_SQLITE_HOME
+                  value: /tmp
+                - name: RUST_LOG
+                  value: error
+              workingDir: /tmp
+              command: ["python3", "-I", "-B", "-c"]
+              args:
+                - |
+                  import base64
+                  import hashlib
+                  import json
+                  import math
+                  import os
+                  from pathlib import Path
+                  import shutil
+                  import subprocess as sp
+                  import tarfile
+                  import tempfile
+                  from threading import Timer
+                  import time
+                  from urllib.request import urlopen
+
+                  VERSION = "0.179.0"
+                  INTEGRITY = "lC8ru79BqsM45MgS5GD7oRYKucRp7KrKrSPkk9WMecOZPJ2M9HQc/RAHn7kujvevS5UDQG1d+eBAExAvL9jTzg=="
+                  BINARY_SHA256 = "ee3d5dc0b4aa3dd3ad758d580b91dac0e88a464d24e49c4e506d965969bbf6ac"
+                  CLIENT = Path("/state") / f"codex-{VERSION}"
+                  WRITE = "http://influxdb.influxdb.svc.cluster.local:8086/write?db=litellm&precision=s"
+
+
+                  def install():
+                      os.umask(0o077)
+                      Path(os.environ["CODEX_HOME"]).mkdir(mode=0o700, exist_ok=True)
+                      if CLIENT.is_file():
+                          with CLIENT.open("rb") as cached:
+                              if hashlib.file_digest(cached, "sha256").hexdigest() == BINARY_SHA256:
+                                  return
+                      url = f"https://registry.npmjs.org/@openai/codex/-/codex-{VERSION}-linux-arm64.tgz"
+                      with tempfile.TemporaryFile() as archive:
+                          with urlopen(url, timeout=90) as response:
+                              shutil.copyfileobj(response, archive)
+                          archive.seek(0)
+                          if hashlib.file_digest(archive, "sha512").digest() != base64.b64decode(INTEGRITY):
+                              raise ValueError("unexpected Codex archive checksum")
+                          archive.seek(0)
+                          with tarfile.open(fileobj=archive, mode="r:gz") as package:
+                              for member in package:
+                                  if member.isfile() and member.name == "package/vendor/aarch64-unknown-linux-musl/bin/codex":
+                                      tmp = CLIENT.with_name(CLIENT.name + ".partial")
+                                      with package.extractfile(member) as source, tmp.open("wb") as dest:
+                                          shutil.copyfileobj(source, dest)
+                                      with tmp.open("rb") as binary:
+                                          if hashlib.file_digest(binary, "sha256").hexdigest() != BINARY_SHA256:
+                                              raise ValueError("unexpected Codex executable checksum")
+                                      tmp.chmod(0o700)
+                                      tmp.replace(CLIENT)
+                                      return
+                      raise RuntimeError("Codex binary missing from archive")
+
+
+                  def read_limits():
+                      requests = [
+                          dict(id=1, method="initialize", params={"clientInfo": {"name": "codex_quota_monitor", "version": "1.0"}}),
+                          dict(method="initialized", params={}),
+                          dict(id=2, method="account/rateLimits/read", params={}),
+                      ]
+                      with sp.Popen([CLIENT, "app-server", "--listen", "stdio://"], stdin=sp.PIPE,
+                                    stdout=sp.PIPE, stderr=sp.DEVNULL) as app:
+                          def send(index):
+                              app.stdin.write((json.dumps(requests[index]) + "\n").encode())
+                              app.stdin.flush()
+
+                          def receive(request_id):
+                              for line in app.stdout:
+                                  msg = json.loads(line)
+                                  if msg.get("id") == request_id and "method" not in msg:
+                                      if "error" in msg:
+                                          raise RuntimeError("Codex RPC failed")
+                                      return msg["result"]
+                              raise RuntimeError("Codex stopped")
+
+                          watchdog = Timer(90, app.kill)
+                          watchdog.start()
+                          try:
+                              send(0)
+                              receive(1)
+                              send(1)
+                              send(2)
+                              return receive(2)
+                          finally:
+                              try:
+                                  app.stdin.close()
+                              except BrokenPipeError:
+                                  pass
+                              try:
+                                  app.wait(timeout=6)
+                              except sp.TimeoutExpired:
+                                  app.kill()
+                                  app.wait()
+                              watchdog.cancel()
+
+
+                  def snapshot(response, now):
+                      buckets = response.get("rateLimitsByLimitId")
+                      if buckets:
+                          bucket = buckets["codex"]
+                      else:
+                          bucket = response["rateLimits"]
+                          if bucket.get("limitId") not in (None, "codex"):
+                              raise ValueError("unexpected limit bucket")
+                      windows = [bucket.get(k) or {} for k in ("primary", "secondary")]
+                      weekly, = [w for w in windows if w.get("windowDurationMins") == 10080]
+                      used = weekly["usedPercent"]
+                      reset = weekly["resetsAt"]
+                      if type(used) not in (float, int) or not 0 <= used <= 100:
+                          raise ValueError("invalid usage")
+                      if type(reset) is not int or reset <= now:
+                          raise ValueError("unknown renewal")
+                      metrics = [f"used_pct={float(used)}", f"left_pct={100.0-used}",
+                                 f"reset_at={reset}i", f"observed_at={now}i"]
+                      resets = (response.get("rateLimitResetCredits") or {}).get("availableCount")
+                      if type(resets) is int and resets >= 0:
+                          metrics.append(f"resets_available={resets}i")
+                      credits = bucket.get("credits") or {}
+                      if credits.get("unlimited") is False and type(credits.get("balance")) in (int, float, str):
+                          try:
+                              balance = float(credits["balance"])
+                              if math.isfinite(balance) and balance >= 0:
+                                  metrics.append(f"extra_credits={balance}")
+                          except (ValueError, OverflowError):
+                              pass
+                      return "codex_quota " + ",".join(metrics) + f" {now}"
+
+
+                  def collect():
+                      install()
+                      if not (Path(os.environ["CODEX_HOME"]) / "auth.json").is_file():
+                          raise RuntimeError("sign in to Codex on the collector volume")
+                      line = snapshot(read_limits(), int(time.time()))
+                      with urlopen(WRITE, data=line.encode("ascii"), timeout=20) as response:
+                          if response.status != 204:
+                              raise RuntimeError("unexpected InfluxDB write status")
+                      print("Codex weekly quota recorded")
+
+
+                  if __name__ == "__main__":
+                      collect()
