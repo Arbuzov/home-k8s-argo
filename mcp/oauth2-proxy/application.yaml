@@ -19,6 +19,7 @@ spec:
 
         extraArgs:
           provider: google
+          approval-prompt: "auto"
           redirect-url: https://notes.whitediver.keenetic.link/oauth2/callback
           reverse-proxy: "true"
           set-xauthrequest: "true"
