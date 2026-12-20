@@ -363,6 +363,22 @@ Long recordings can only come from **in-cluster** clients
 (`litellm.litellm.svc.cluster.local:4000`). Through the public ingress they hit
 the 600 s `proxy-read-timeout` ([Ingress timeouts](#ingress-timeouts--slow-reasoning-models)).
 
+### Copilot AI credits
+
+[The credit collector](db/copilot-credits-cronjob.yaml) reads the GitHub
+account quota every 15 minutes independently of discovery. It uses the
+existing Copilot token and makes no inference requests. Each observation
+writes one point to `litellm.copilot_credits` in InfluxDB with 90-day
+retention. Only numeric quota fields and timestamps leave the collector.
+
+The personal Grafana dashboards `litellm-usage` and `litellm-model-health`
+show the account-wide balance and consumption for the current billing
+cycle. GitHub reports `credits_used` in whole credits and `quota_remaining`
+with fractional precision. Their sum may differ slightly from the allowance.
+Usage includes clients outside LiteLLM. The history starts with the first
+successful observation. Check the most recent `litellm-copilot-credits`
+Job if current values show `STALE` after 45 minutes.
+
 ### GitHub Copilot
 
 [The Copilot CronJob](db/copilot-sync-cronjob.yaml) checks the account catalog
