@@ -53,6 +53,11 @@ is public. The Google OAuth client is the same one Grafana uses (same
 
 ## Other flags
 
+- `approval-prompt: "auto"` lets Google reuse previous consent when a
+  browser starts a new login from Homepage or another protected host.
+  The oauth2-proxy default (`force`) asks for consent on every login.
+  Google can still ask for initial consent or account selection. The
+  email allow-list and session lifetime stay the same.
 - `reverse-proxy: "true"`: trust `X-Real-IP` / `X-Forwarded-{Proto,Host,Uri}`
   from the nginx ingress, for the client IP and for redirect selection. The
   401 → login redirect does not depend on it: `/oauth2/auth` always answers
