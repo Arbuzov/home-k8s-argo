@@ -87,29 +87,53 @@ spec:
                           return json.loads(r.read() or b"{}")
 
 
+                  def included_credit_available():
+                      user = request("https://api.github.com/copilot_internal/user", TOKEN)
+                      quotas = user.get("quota_snapshots") or {}
+                      premium = quotas.get("premium_interactions") or {}
+                      if (user.get("copilot_plan") != "individual"
+                              or user.get("chat_enabled") is not True
+                              or user.get("token_based_billing") is not True
+                              or premium.get("token_based_billing") is not True
+                              or any((quotas.get(k) or {}).get("overage_permitted") is not False
+                                     for k in ("chat", "premium_interactions"))):
+                          raise RuntimeError("cannot verify personal Copilot subscription with overage disabled")
+                      remaining = premium.get("quota_remaining")
+                      if type(remaining) not in (int, float) or not 0 <= remaining < float("inf"):
+                          raise ValueError("invalid Copilot quota")
+                      return premium.get("has_quota") is True and remaining > 0
+
+
                   def catalog():
                       rows = request(API + "/models", TOKEN)["data"]
-                      modes, seen, disabled = {}, set(), set()
+                      modes, seen = {}, set()
                       for row in rows:
                           mid = row["id"]
                           if not isinstance(mid, str) or not mid or mid in seen:
                               raise ValueError("invalid Copilot catalog")
                           seen.add(mid)
-                          if (row.get("policy") or {}).get("state") == "disabled":
-                              disabled.add(mid)
-                          if (mid in RETIRED or not ID.fullmatch(mid)
-                                  or row.get("model_picker_enabled") is not True
-                                  or (row.get("capabilities") or {}).get("type") != "chat"
-                                  or (row.get("policy") or {}).get("state") not in (None, "enabled")):
+                          if mid in RETIRED or not ID.fullmatch(mid) or row.get("model_picker_enabled") is False:
                               continue
-                          endpoints = row.get("supported_endpoints") or []
+                          if row.get("model_picker_enabled") is not True or not (row.get("capabilities") or {}).get("type"):
+                              raise ValueError("incomplete Copilot model metadata")
+                          if row["capabilities"]["type"] != "chat":
+                              continue
+                          policy = row.get("policy")
+                          if policy is not None:
+                              if policy.get("state") == "disabled":
+                                  continue
+                              if policy.get("state") != "enabled":
+                                  raise ValueError("unrecognized Copilot policy")
+                          endpoints = row.get("supported_endpoints")
+                          if not isinstance(endpoints, list) or not endpoints:
+                              raise ValueError("invalid Copilot endpoint list")
                           if "/chat/completions" in endpoints:
                               modes[mid] = "chat"
                           elif "/responses" in endpoints:
                               modes[mid] = "responses"
                       if not modes:
                           raise ValueError("no eligible Copilot models")
-                      return modes, seen, disabled
+                      return modes
 
 
                   def inventory():
@@ -152,34 +176,31 @@ spec:
                               raise
                           if exc.code == 429:
                               return "rate_limited"
-                          if exc.code == 410:
-                              return "retired"
-                          if exc.code in (400, 404):
-                              try:
-                                  code = json.loads(exc.read(4096))["error"]["code"]
-                                  if code in ("model_deprecated", "model_not_found"):
-                                      return "retired"
-                              except Exception:
-                                  pass
                       except (OSError, ValueError, KeyError, TypeError, AttributeError):
                           pass
                       return "unknown"
 
 
                   def sync():
-                      modes, seen, disabled = catalog()
+                      available = included_credit_available()
+                      modes = catalog()
                       before, occupied = inventory()
-                      missing = set(before) - seen
-                      revoked = before.keys() & disabled
-                      if len(missing | revoked) > max(2, len(before) // 3) or (before and not before.keys() & modes.keys()):
+                      revoked = before.keys() - modes.keys()
+                      if len(revoked) > max(2, len(before) // 3) or (before and not before.keys() & modes.keys()):
                           raise RuntimeError("short or disjoint Copilot catalog")
+                      if revoked:
+                          time.sleep(5)
+                          if catalog() != modes:
+                              raise RuntimeError("inconsistent Copilot catalog")
                       candidates = {mid: mode for mid, mode in modes.items()
                                     if mid not in occupied or (mid in before and before[mid].get("mode") != mode)}
-                      for mid in missing:
-                          candidates[mid] = before[mid].get("mode") or "chat"
-                      results = dict.fromkeys(revoked, "disabled")
+                      results = dict.fromkeys(sorted(revoked), "ineligible")
                       for mid, mode in sorted(candidates.items()):
+                          if not available:
+                              break
                           time.sleep(2)
+                          if not included_credit_available():
+                              break
                           results[mid] = probe(mid, mode)
                           print("probe", mid, mode, results[mid], flush=True)
                           if results[mid] == "rate_limited":
@@ -199,7 +220,7 @@ spec:
                               added += 1
                           elif mid in current and mid in before and current[mid]["id"] == before[mid]["id"]:
                               model_id = current[mid]["id"]
-                              if (mid in missing and state == "retired") or state == "disabled":
+                              if state == "ineligible":
                                   request(LL + "/model/delete", MASTER, {"id": model_id})
                                   removed += 1
                               elif mid in modes and state == "ok":
@@ -209,11 +230,12 @@ spec:
                                   unresolved += 1
                           else:
                               unresolved += 1
-                      print("eligible", len(modes), "probed", len(candidates), "added", added,
+                      probed = len(results) - len(revoked)
+                      print("eligible", len(modes), "probed", probed, "deferred", len(candidates) - probed, "added", added,
                             "updated", updated, "removed", removed, "unresolved", unresolved)
                       if "rate_limited" in results.values():
                           raise RuntimeError("Copilot rate limited, retry next schedule")
-                      if candidates and all(results[mid] == "unknown" for mid in candidates):
+                      if probed and all(results[mid] == "unknown" for mid in candidates if mid in results):
                           raise RuntimeError("all Copilot probes inconclusive")
 
 
