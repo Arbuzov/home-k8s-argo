@@ -10,11 +10,12 @@ spec:
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
-      backoffLimit: 3
+      backoffLimit: 1
+      activeDeadlineSeconds: 5400
       ttlSecondsAfterFinished: 86400
       template:
         spec:
-          restartPolicy: OnFailure
+          restartPolicy: Never
           containers:
             - name: sync
               image: python:3.12-alpine
@@ -42,7 +43,8 @@ spec:
               command: ["python3", "-c"]
               args:
                 - |
-                  import json, os, re, time, urllib.request as u
+                  import json, os, re, threading, time, urllib.request as u
+                  from concurrent.futures import ThreadPoolExecutor
                   from urllib.error import HTTPError
 
                   LL = "http://litellm:4000"
@@ -51,7 +53,7 @@ spec:
                   NIM_BASE = os.environ["NVIDIA_NIM_API_BASE"].rstrip("/")
                   NIM_RPM = int(os.environ.get("NIM_RPM", "35"))
                   PROBE_GAP = float(os.environ.get("PROBE_GAP_S", "4"))
-                  PROBE_TIMEOUT = float(os.environ.get("PROBE_TIMEOUT_S", "30"))
+                  PROBE_TIMEOUT = float(os.environ.get("PROBE_TIMEOUT_S", "60"))
                   FEATURED_URL = "https://assets.ngc.nvidia.com/products/api-catalog/featured-models.json"
 
                   # GitHub Copilot: explicit models registered by name (no wildcard). Auth is via
@@ -132,72 +134,80 @@ spec:
 
                   # NVIDIA NIM: whole catalog, dynamically. A catalog fetch can fail for
                   # reasons that have nothing to do with the models (451 when egress leaves
-                  # through a blocked IP, proxy down, NVIDIA outage) - that is not a reason
-                  # to fail the run, and definitely not a reason to prune.
+                  # through a blocked IP, proxy down, NVIDIA outage) - report the failure
+                  # without pruning any registrations.
                   try:
-                      catalog = [m["id"] for m in get(NIM_BASE + "/models", NIM_KEY)["data"]]
+                      catalog = list(dict.fromkeys(m["id"] for m in get(NIM_BASE + "/models", NIM_KEY)["data"]))
+                      if not catalog or not all(isinstance(mid, str) and re.fullmatch(r"[a-zA-Z0-9._:/-]+", mid)
+                                                for mid in catalog):
+                          raise ValueError("empty or invalid NIM catalog")
                   except Exception as e:
                       print("NIM catalog unavailable, skipping NIM add + prune:", e)
                       catalog = None
 
-                  # Liveness. Being listed in /models says nothing about whether a model still
-                  # answers: NVIDIA keeps listing ids whose function is gone, and those 404 with
-                  # "Function '<uuid>': Not found for account". That body (or a 410) is the only
-                  # thing read as dead - it comes from NVCF after the id was resolved, so it holds
-                  # on any endpoint. A bare "404 page not found" is a route miss (an embedding
-                  # model asked for chat), so the next endpoint is tried. A 2xx is ok, and so is a
-                  # 400/422: the model itself rejected the input (nemotron-parse takes no text),
-                  # so the function is there. Anything else - timeout, 429, 5xx, 401/403 - is
-                  # "unknown": an existing row is kept, a new id is not added yet. PROBE_GAP
-                  # sleeps before every request, so the sweep never exceeds 60/PROBE_GAP rpm
-                  # however fast NVIDIA answers.
-                  # The endpoint that answered 2xx is also the model's purpose: it goes into
-                  # model_info.mode, which /v1/models shows, so clients can tell an embedder
-                  # from a chat model. A 400/422 says the function exists, not which endpoint
-                  # serves it, so it sets no mode.
                   PROBES = [("/chat/completions", "chat",
                              {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}),
                             ("/embeddings", "embedding", {"input": ["hi"], "input_type": "query"}),
                             ("/completions", "completion", {"prompt": "hi", "max_tokens": 1})]
-                  modes = {}
+                  # Space request starts across all workers, including endpoint fallbacks.
+                  gate = threading.Lock()
+                  next_start = 0.0
 
                   def nim_post(path, body):
+                      global next_start
                       req = u.Request(NIM_BASE + path, data=json.dumps(body).encode(),
                                       headers={"Authorization": "Bearer " + NIM_KEY,
                                                "Content-Type": "application/json"})
+                      with gate:
+                          time.sleep(max(0, next_start - time.monotonic()))
+                          next_start = time.monotonic() + PROBE_GAP
+                      started = time.monotonic()
                       try:
                           with u.urlopen(req, timeout=PROBE_TIMEOUT) as r:
-                              return r.status, ""
+                              payload = json.load(r)
+                              key = "data" if path == "/embeddings" else "choices"
+                              items = payload.get(key)
+                              result = "ok" if isinstance(items, list) and items else "empty"
+                              code = r.status
                       except HTTPError as e:
-                          # The body read is a second network read: a stall here raises inside
-                          # this handler, where the clause below cannot catch it.
-                          try:
-                              text = e.read(500).decode("utf-8", "replace")
-                          except Exception as x:
-                              text = "body unreadable: %s" % x
-                          return e.code, text
+                          code = e.code
+                          result = "http"
+                          if code in (400, 404, 422):
+                              try:
+                                  detail = e.read(500)
+                                  if b"DEGRADED function cannot be invoked" in detail:
+                                      result = "degraded"
+                                  elif code == 404:
+                                      result = "removed" if b"Not found for account" in detail else "route"
+                                  else:
+                                      result = "rejected"
+                              except Exception:
+                                  result = "unreadable"
                       except Exception as e:
-                          return None, str(e)
+                          code = 0
+                          result = "timeout" if isinstance(getattr(e, "reason", e), TimeoutError) else "transport"
+                      return code, result, round(time.monotonic() - started, 3)
 
                   def probe(mid):
-                      why = "no endpoint routes it"
+                      elapsed = 0.0
                       for path, mode, body in PROBES:
-                          time.sleep(PROBE_GAP)
-                          code, text = nim_post(path, dict(body, model=mid))
-                          if code == 410 or (code == 404 and "Not found for account" in text):
-                              return "dead"
-                          if code == 404:
-                              continue
-                          if code is not None and (code < 300 or code in (400, 422)):
-                              if code < 300:
-                                  modes[mid] = mode
-                              return "ok"
-                          why = "%s %s %s" % (path, code, " ".join(text.split())[:120])
-                          break
-                      print("probe unknown", mid, "-", why)
-                      return "unknown"
+                          code, reason, seconds = nim_post(path, dict(body, model=mid))
+                          elapsed += seconds
+                          if reason != "route":
+                              break
+                      if code == 410 or reason == "removed":
+                          state = "dead"
+                      elif reason == "ok":
+                          state = "ok"
+                      else:
+                          state = "unknown"
+                      print("probe", state, mid, mode, code, reason, round(elapsed, 3), flush=True)
+                      return state, mode, code, reason, round(elapsed, 3)
 
-                  health = {mid: probe(mid) for mid in (catalog or [])}
+                  with ThreadPoolExecutor(max_workers=4) as pool:
+                      results = dict(zip(catalog or [], pool.map(probe, catalog or [])))
+                  health = {mid: result[0] for mid, result in results.items()}
+                  modes = {mid: r[1] for mid, r in results.items() if r[0] == "ok"}
                   alive = sum(1 for s in health.values() if s == "ok")
                   dead_ids = {mid for mid, s in health.items() if s == "dead"}
 
@@ -205,11 +215,11 @@ spec:
                   # by the ids in this snapshot.
                   info = get(LL + "/model/info", KEY)["data"]
                   existing = {m["model_name"] for m in info}
-                  added = 0
+                  added = errors = 0
 
                   # Only an id that answered is registered. A timeout, 429 or proxy blip must
                   # not bring back a model pruned as dead; a new model that was merely busy is
-                  # added on the next run it answers, and the wildcard routes it meanwhile.
+                  # added on the next run it answers.
                   for mid in (catalog or []):
                       if mid in existing or health[mid] != "ok":
                           continue
@@ -220,6 +230,7 @@ spec:
                           added += 1
                           print("added nim", mid)
                       except Exception as e:
+                          errors += 1
                           print("FAIL nim", mid, e)
 
                   # GitHub Copilot: explicit list, model_name prefixed for provenance
@@ -232,6 +243,7 @@ spec:
                           added += 1
                           print("added copilot", mid)
                       except Exception as e:
+                          errors += 1
                           print("FAIL copilot", mid, e)
 
                   # Prune: delete NIM models that are gone - either the catalog no longer lists
@@ -259,8 +271,9 @@ spec:
                       elif nid in dead_ids:
                           dead.append(m)
                   stale = []
-                  if len(gone) > PRUNE_CAP:
-                      print("SKIP prune: %d models left the catalog (> cap %d) - catalog likely short"
+                  if gone and (not alive or len(gone) > PRUNE_CAP):
+                      errors += 1
+                      print("SKIP prune: %d models left the catalog (cap %d) - no responses or short catalog"
                             " this run" % (len(gone), PRUNE_CAP))
                   else:
                       stale += gone
@@ -273,12 +286,14 @@ spec:
                   for m in stale:
                       mid = (m.get("model_info") or {}).get("id")
                       if not mid:
+                          errors += 1
                           print("SKIP prune (no id)", m["model_name"]); continue
                       try:
                           delete(mid)
                           removed += 1
                           print("pruned", m["model_name"])
                       except Exception as e:
+                          errors += 1
                           print("FAIL prune", m["model_name"], e)
 
                   # GitHub Copilot is paid for by subscription, not per token, but LiteLLM's cost map
@@ -325,6 +340,7 @@ spec:
                           updated += 1
                           print("updated", kind, m["model_name"], sorted(list(lp_diff) + list(mi_diff)))
                       except Exception as e:
+                          errors += 1
                           print("FAIL update", m["model_name"], e)
 
                   print("done: %d added, %d updated, %d pruned, %d existing, %d nim catalog "
@@ -332,3 +348,31 @@ spec:
                         % (added, updated, removed, len(existing),
                            -1 if catalog is None else len(catalog), alive, len(dead_ids),
                            len(health) - alive - len(dead_ids), len(featured), len(COPILOT)))
+
+                  # One timestamp per sweep. Use only bounded labels, never provider error bodies.
+                  registered = {m["litellm_params"]["model"].removeprefix("nvidia_nim/")
+                                for m in info if is_managed_nim(m)}
+                  stamp = int(time.time())
+                  lines = []
+                  for mid in sorted(registered | results.keys()):
+                      state, mode, code, reason, seconds = results.get(
+                          mid, ("unknown", "-", 0, "catalog_failed" if catalog is None else "missing", 0.0))
+                      tag = mid.replace("\\", "\\\\").replace(",", "\\,").replace(" ", "\\ ").replace("=", "\\=")
+                      if "\n" in tag or "\r" in tag:
+                          raise ValueError("invalid model id")
+                      lines.append(f'nim_model,model={tag} state="{state}",endpoint="{mode}",'
+                                   f'http={code}i,reason="{reason}",seconds={seconds},'
+                                   f'registered={int(mid in registered)}i {stamp}')
+                  unknown = len(results) - alive - len(dead_ids)
+                  unverified = len(registered - modes.keys())
+                  failed = int(not alive or errors > 0)
+                  lines.append(f'nim_sync catalog={len(results)}i,ok={alive}i,dead={len(dead_ids)}i,'
+                               f'unknown={unknown}i,registered={len(registered)}i,unverified={unverified}i,'
+                               f'added={added}i,pruned={removed}i,errors={errors}i,failed={failed}i,'
+                               f'finished={stamp}i {stamp}')
+                  with u.urlopen("http://influxdb.influxdb.svc.cluster.local:8086/write?db=litellm&precision=s",
+                                 data="\n".join(lines).encode(), timeout=15) as response:
+                      if response.status != 204:
+                          raise RuntimeError("unexpected metrics response")
+                  if failed:
+                      raise SystemExit("NIM sync failed: no confirmed responses or reconciliation errors")

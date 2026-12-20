@@ -29,6 +29,7 @@ spec:
                   for db in homeassistant keenetic homepage; do
                     influx -host influxdb -execute "CREATE DATABASE \"$db\""
                   done
+                  influx -host influxdb -execute 'CREATE DATABASE "litellm" WITH DURATION 90d REPLICATION 1 NAME "probes"'
               resources:
                 requests:
                   cpu: 10m

@@ -92,7 +92,8 @@ The chart creates no databases, and nothing else did either: they had been
 created by hand, so the wipe above took them with it and stayed unnoticed for
 three weeks. They are now reconciled by a daily `CronJob`
 ([`databases/cronjob.yaml`](databases/cronjob.yaml)) running `CREATE DATABASE`
-for each of the three, synced by its own Application
+for homeassistant, keenetic, homepage and the LiteLLM model checks (database
+`litellm`, default policy `probes`, 90 days), synced by its own Application
 ([`application-databases.yaml`](application-databases.yaml)) — this directory
 is *not* part of the excluded-from-bootstrap set that
 `application.yaml` is (see below).

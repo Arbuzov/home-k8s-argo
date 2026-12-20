@@ -62,13 +62,6 @@ spec:
             - music-assistant-mcp-auth
           proxy_config:
             model_list:
-              - model_name: "nvidia_nim/*"
-                model_info:
-                  discoverable: false
-                litellm_params:
-                  model: "nvidia_nim/*"
-                  api_key: os.environ/NVIDIA_NIM_API_KEY
-                  api_base: os.environ/NVIDIA_NIM_API_BASE
               - model_name: "local/whisper-large-v3-turbo"
                 litellm_params:
                   model: "openai/whisper-large-v3-turbo"
