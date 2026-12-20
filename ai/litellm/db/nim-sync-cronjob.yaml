@@ -62,9 +62,7 @@ spec:
                   # Copilot catalog also exposes gated (opus, gpt-5.5) and empty-response (gemini, kimi) ids.
                   COPILOT = [
                       "claude-sonnet-5",
-                      "claude-sonnet-4.6",
                       "claude-haiku-4.5",
-                      "gpt-5.4",
                   ]
 
                   def get(url, tok=None):

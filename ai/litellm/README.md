@@ -379,8 +379,10 @@ Two env vars wire that mount up, and the split between them matters:
 | `GITHUB_COPILOT_TOKEN_DIR` | `/tmp/github_copilot` | where litellm **writes** and refreshes the short-lived `api-key.json` — must be writable |
 | `GITHUB_COPILOT_ACCESS_TOKEN_FILE` | `/etc/copilot/access-token` | an **absolute** path, so it reads the read-only Secret mount (`litellm-copilot-token`) and ignores `token_dir` |
 
-The list is curated to ids that actually return content on the current
-subscription. The full Copilot catalog also exposes gated ids (opus, gpt-5.5)
+The job registers `claude-sonnet-5` and `claude-haiku-4.5`. Copilot returned
+`model_deprecated` for `gpt-5.4` and `claude-sonnet-4.6`. To retire a model,
+remove it from the list first, wait for old sync jobs to finish, then delete
+its explicit DB registration via the LiteLLM API. The full Copilot catalog also exposes gated ids (opus, gpt-5.5)
 and ids that answer with an empty response (gemini, kimi) — adding those back
 produces models that look registered and then fail at call time.
 
