@@ -1,0 +1,221 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: litellm-copilot-sync
+  namespace: litellm
+spec:
+  schedule: "17 4 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 2700
+      ttlSecondsAfterFinished: 172800
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          containers:
+            - name: sync
+              image: python:3.12-alpine
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 96Mi
+              env:
+                - name: LITELLM_MASTER_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: litellm-masterkey
+                      key: masterkey
+                - name: COPILOT_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: litellm-copilot-token
+                      key: access-token
+              command: ["python3", "-c"]
+              args:
+                - |
+                  import json
+                  import os
+                  import re
+                  import time
+                  import uuid
+                  from urllib.error import HTTPError
+                  from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+                  LL = "http://litellm:4000"
+                  API = "https://api.githubcopilot.com"
+                  PREFIX = "github_copilot/"
+                  RETIRED = {"gpt-5.4", "claude-sonnet-4.6"}
+                  ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+                  MASTER = os.environ["LITELLM_MASTER_KEY"]
+                  TOKEN = os.environ["COPILOT_TOKEN"].strip()
+
+
+                  class NoRedirect(HTTPRedirectHandler):
+                      def redirect_request(self, *args):
+                          return None
+
+
+                  http = build_opener(NoRedirect)
+
+
+                  def request(url, key, body=None, method=None):
+                      headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+                      if url.startswith(API + "/"):
+                          headers.update({
+                              "Copilot-Integration-Id": "vscode-chat",
+                              "Editor-Version": "vscode/1.95.0",
+                              "Editor-Plugin-Version": "copilot-chat/0.26.7",
+                              "User-Agent": "GitHubCopilotChat/0.26.7",
+                              "OpenAI-Intent": "conversation-panel",
+                              "X-GitHub-Api-Version": "2025-04-01",
+                              "X-Initiator": "user",
+                              "X-Request-Id": str(uuid.uuid4()),
+                          })
+                      data = json.dumps(body).encode() if body is not None else None
+                      with http.open(Request(url, data=data, headers=headers, method=method), timeout=45) as r:
+                          return json.loads(r.read() or b"{}")
+
+
+                  def catalog():
+                      rows = request(API + "/models", TOKEN)["data"]
+                      modes, seen, disabled = {}, set(), set()
+                      for row in rows:
+                          mid = row["id"]
+                          if not isinstance(mid, str) or not mid or mid in seen:
+                              raise ValueError("invalid Copilot catalog")
+                          seen.add(mid)
+                          if (row.get("policy") or {}).get("state") == "disabled":
+                              disabled.add(mid)
+                          if (mid in RETIRED or not ID.fullmatch(mid)
+                                  or row.get("model_picker_enabled") is not True
+                                  or (row.get("capabilities") or {}).get("type") != "chat"
+                                  or (row.get("policy") or {}).get("state") not in (None, "enabled")):
+                              continue
+                          endpoints = row.get("supported_endpoints") or []
+                          if "/chat/completions" in endpoints:
+                              modes[mid] = "chat"
+                          elif "/responses" in endpoints:
+                              modes[mid] = "responses"
+                      if not modes:
+                          raise ValueError("no eligible Copilot models")
+                      return modes, seen, disabled
+
+
+                  def inventory():
+                      rows = request(LL + "/model/info", MASTER)["data"]
+                      owned, occupied = {}, set()
+                      for row in rows:
+                          name = row["model_name"]
+                          if not name.startswith(PREFIX):
+                              continue
+                          mid = name[len(PREFIX):]
+                          params = row.get("litellm_params") or {}
+                          info = row.get("model_info") or {}
+                          if mid in occupied:
+                              owned.pop(mid, None)
+                          elif (ID.fullmatch(mid) and info.get("db_model") is True
+                                and params.get("model") == name and info.get("id")
+                                and not any(params.get(k) for k in ("api_key", "api_base", "litellm_credential_name"))):
+                              owned[mid] = info
+                          occupied.add(mid)
+                      return owned, occupied
+
+
+                  def probe(mid, mode):
+                      prompt = [{"role": "user", "content": "Reply only OK"}]
+                      if mode == "chat":
+                          path, body = "/chat/completions", {"messages": prompt, "max_tokens": 256}
+                      else:
+                          path, body = "/responses", {"input": prompt, "max_output_tokens": 256, "store": False}
+                      try:
+                          data = request(API + path, TOKEN, dict(body, model=mid, stream=False))
+                          if mode == "chat":
+                              texts = [item["message"].get("content") for item in data["choices"]]
+                          else:
+                              texts = [c.get("text") for item in data["output"]
+                                       for c in item.get("content", []) if c.get("type") == "output_text"]
+                          if any(isinstance(text, str) and text.strip() for text in texts):
+                              return "ok"
+                      except HTTPError as exc:
+                          if exc.code == 401:
+                              raise
+                          if exc.code == 429:
+                              return "rate_limited"
+                          if exc.code == 410:
+                              return "retired"
+                          if exc.code in (400, 404):
+                              try:
+                                  code = json.loads(exc.read(4096))["error"]["code"]
+                                  if code in ("model_deprecated", "model_not_found"):
+                                      return "retired"
+                              except Exception:
+                                  pass
+                      except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                          pass
+                      return "unknown"
+
+
+                  def sync():
+                      modes, seen, disabled = catalog()
+                      before, occupied = inventory()
+                      missing = set(before) - seen
+                      revoked = before.keys() & disabled
+                      if len(missing | revoked) > max(2, len(before) // 3) or (before and not before.keys() & modes.keys()):
+                          raise RuntimeError("short or disjoint Copilot catalog")
+                      candidates = {mid: mode for mid, mode in modes.items()
+                                    if mid not in occupied or (mid in before and before[mid].get("mode") != mode)}
+                      for mid in missing:
+                          candidates[mid] = before[mid].get("mode") or "chat"
+                      results = dict.fromkeys(revoked, "disabled")
+                      for mid, mode in sorted(candidates.items()):
+                          time.sleep(2)
+                          results[mid] = probe(mid, mode)
+                          print("probe", mid, mode, results[mid], flush=True)
+                          if results[mid] == "rate_limited":
+                              break
+
+                      current, names = inventory() if results else (before, occupied)
+                      added = updated = removed = unresolved = 0
+                      for mid, state in results.items():
+                          name = PREFIX + mid
+                          mode = candidates.get(mid)
+                          if mid not in occupied and mid not in names and state == "ok":
+                              request(LL + "/model/new", MASTER, {
+                                  "model_name": name,
+                                  "litellm_params": {"model": name, "input_cost_per_token": 0.0, "output_cost_per_token": 0.0},
+                                  "model_info": {"mode": mode},
+                              })
+                              added += 1
+                          elif mid in current and mid in before and current[mid]["id"] == before[mid]["id"]:
+                              model_id = current[mid]["id"]
+                              if (mid in missing and state == "retired") or state == "disabled":
+                                  request(LL + "/model/delete", MASTER, {"id": model_id})
+                                  removed += 1
+                              elif mid in modes and state == "ok":
+                                  request(LL + "/model/%s/update" % model_id, MASTER, {"model_info": {"mode": mode}}, "PATCH")
+                                  updated += 1
+                              else:
+                                  unresolved += 1
+                          else:
+                              unresolved += 1
+                      print("eligible", len(modes), "probed", len(candidates), "added", added,
+                            "updated", updated, "removed", removed, "unresolved", unresolved)
+                      if "rate_limited" in results.values():
+                          raise RuntimeError("Copilot rate limited, retry next schedule")
+                      if candidates and all(results[mid] == "unknown" for mid in candidates):
+                          raise RuntimeError("all Copilot probes inconclusive")
+
+
+                  if __name__ == "__main__":
+                      sync()

@@ -365,12 +365,28 @@ the 600 s `proxy-read-timeout` ([Ingress timeouts](#ingress-timeouts--slow-reaso
 
 ### GitHub Copilot
 
-Copilot models are **not** in `model_list`. They are registered explicitly by
-name (no wildcard) into the DB by the sync CronJob — see
-[`db/nim-sync-cronjob.yaml`](db/nim-sync-cronjob.yaml) and
-[Postgres](#postgres--migrated-to-cloudnativepg-2026-07) below. Auth is the
-access-token mounted into the litellm pod, so the CronJob needs no Copilot
-credentials of its own.
+[The Copilot CronJob](db/copilot-sync-cronjob.yaml) checks the account catalog
+daily at 04:17 UTC (07:17 Moscow). The NIM job no longer registers Copilot
+models. The two jobs share the LiteLLM API but use separate provider keys.
+The Copilot job reads the same existing Secret as the proxy. Its request headers
+and API host follow the GitHub Copilot provider in LiteLLM 1.110.4 for this
+personal account. Recheck them on provider upgrades.
+
+The sync selects picker-visible chat models with an allowed policy and a
+supported endpoint. It uses `chat` when Chat Completions is available and
+`responses` for Responses-only models. Use the exact `github_copilot/<id>`
+from LiteLLM. Council clients using Chat Completions need a chat model.
+
+New IDs and endpoint changes require a nonempty text reply before registration
+or update. Unchanged entries do not consume daily inference requests. If a
+registered ID disappears, a short probe must confirm retirement (410 or an
+explicit model_not_found or model_deprecated error). An explicitly disabled
+policy also retires the ID. A missing catalog, a disjoint catalog or a large
+loss blocks the sync. Ambiguous failures preserve registrations. The job
+only manages unique DB rows whose public name matches the provider model,
+without custom keys, credentials or endpoints. Check the job logs for
+unresolved probes. A successful catalog check cannot guarantee liveness
+between changes. The Model Health dashboard shows actual traffic failures.
 
 Two env vars wire that mount up, and the split between them matters:
 
@@ -379,15 +395,10 @@ Two env vars wire that mount up, and the split between them matters:
 | `GITHUB_COPILOT_TOKEN_DIR` | `/tmp/github_copilot` | where litellm **writes** and refreshes the short-lived `api-key.json` — must be writable |
 | `GITHUB_COPILOT_ACCESS_TOKEN_FILE` | `/etc/copilot/access-token` | an **absolute** path, so it reads the read-only Secret mount (`litellm-copilot-token`) and ignores `token_dir` |
 
-The job registers `claude-sonnet-5` and `claude-haiku-4.5`. Copilot returned
-`model_deprecated` for `gpt-5.4` and `claude-sonnet-4.6`. To retire a model,
-remove it from the list first, wait for old sync jobs to finish, then delete
-its explicit DB registration via the LiteLLM API. The full Copilot catalog also exposes gated ids (opus, gpt-5.5)
-and ids that answer with an empty response (gemini, kimi) — adding those back
-produces models that look registered and then fail at call time.
-
-Every Copilot row is priced at `0` by the same Job — see
-[Copilot models are priced at 0](#copilot-models-are-priced-at-0).
+The retired `gpt-5.4` and `claude-sonnet-4.6` IDs stay excluded even if
+they return to the catalog. GitHub can bill usage, including probes,
+independently of the spend shown in LiteLLM. The NIM job still maintains the
+local price override described in [Copilot models are priced at 0](#copilot-models-are-priced-at-0).
 
 ### Provider egress goes through the in-cluster VLESS gateway
 
@@ -549,7 +560,7 @@ council keeps calling a dead id — the "models time out / glitch" symptom (a
 rows (`model_info.db_model` true in `/model/info`) with
 `litellm_params.model == "nvidia_nim/<id>"` — never the `nvidia_nim/*` wildcard,
 its config-backed expansions, or `github_copilot/*`. An empty or invalid catalog blocks NIM additions and pruning and marks the
-run failed. The job still reconciles the explicit Copilot list.
+run failed. Copilot discovery runs independently.
 The `litellm-council` plugin's `/litellm-council:doctor` command is the client-side
 backstop for the same rot.
 
@@ -681,12 +692,12 @@ Notes on each:
   no longer has it. Do not experiment with made-up values on a live model.
 - **The catalog lists ids this account cannot call.** `google/gemma-3-4b-it` is
   in `/models` but answers `404 Function '…': Not found for account`
-  (2026-10-24). The Job registers such ids anyway; it does not probe them.
+  (2026-10-24). Only a successful probe makes a new id eligible.
 
 ### Copilot models are priced at 0
 
 Since 2026-10-25 the Job also zeroes the price of every `github_copilot/*` DB
-row. Copilot is paid for by subscription, but LiteLLM's cost map in 1.106.2
+row for local accounting. LiteLLM's cost map in 1.106.2
 prices these ids at the upstream vendor's API rates — `claude-sonnet-4.6` at
 $3 / $15 per M tokens plus cache read/write, `gpt-5.4` at $2.50 / $15 plus a
 higher tier above 272k tokens. Measured 2026-10-25: a 10 + 4 token call to
