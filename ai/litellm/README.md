@@ -308,32 +308,12 @@ brief downtime and let the new pod boot alone.
 
 ## Backends
 
-`proxy_config.model_list` in [`application.yaml`](application.yaml) holds
-one **NVIDIA NIM wildcard**:
-
-```yaml
-        model_list:
-          - model_name: "nvidia_nim/*"
-            model_info:
-              discoverable: false
-            litellm_params:
-              model: "nvidia_nim/*"
-              api_key: os.environ/NVIDIA_NIM_API_KEY
-```
-
-`discoverable: false` hides wildcard-expanded NVIDIA names from regular API key
-listings. LiteLLM can advertise stale built-in names that are absent from the
-account's NVIDIA catalog; the NIM sync instead registers explicit catalog entries
-that pass its checks. The wildcard still routes explicit `nvidia_nim/<id>` requests
-under the existing key permissions. Proxy admins still see the full inventory.
-
-The `*` passes every NVIDIA NIM model through without enumerating them —
-call any of them as `nvidia_nim/<model>` (e.g.
-`nvidia_nim/meta/llama-3.3-70b-instruct`). The key comes from
-`litellm-env-secret` / `NVIDIA_NIM_API_KEY` (above), never git.
-
-Self-hosted NIM (not the hosted `integrate.api.nvidia.com`)? add
-`api_base: <your-nim-url>` under `litellm_params`.
+The static model list contains Whisper. NVIDIA NIM uses only explicit DB
+registrations from [the sync job](db/nim-sync-cronjob.yaml). Call the exact
+`<org>/<model>` name returned by `/v1/models`. The former `nvidia_nim/*` route
+expanded into 90 extra names in the admin inventory even with
+`discoverable: false`. Removing the route also removes the prefixed fallback.
+The sync job still reads the provider key and base URL from `litellm-env-secret`.
 
 To add another provider: a new `model_list` entry whose `api_key` is
 `os.environ/<KEY>`, plus that `<KEY>` added to `litellm-env-secret`
@@ -341,7 +321,7 @@ To add another provider: a new `model_list` entry whose `api_key` is
 
 ### Self-hosted speech-to-text (`local/whisper-large-v3-turbo`)
 
-The second `model_list` entry routes `POST /v1/audio/transcriptions` to the
+The static `model_list` entry routes `POST /v1/audio/transcriptions` to the
 whisper.cpp server in [`../whisper/`](../whisper/README.md), which runs on the Pi 5:
 
 ```yaml
@@ -566,8 +546,8 @@ council keeps calling a dead id — the "models time out / glitch" symptom (a
 `mistral-large-3` EOL on 2026-07-23 was the first case). Scope guards: only **DB**
 rows (`model_info.db_model` true in `/model/info`) with
 `litellm_params.model == "nvidia_nim/<id>"` — never the `nvidia_nim/*` wildcard,
-its config-backed expansions, or `github_copilot/*`. A failed catalog fetch is
-logged and skips add + prune for that run; it does not fail the Job.
+its config-backed expansions, or `github_copilot/*`. An empty or invalid catalog blocks NIM additions and pruning and marks the
+run failed. The job still reconciles the explicit Copilot list.
 The `litellm-council` plugin's `/litellm-council:doctor` command is the client-side
 backstop for the same rot.
 
@@ -589,30 +569,31 @@ Job's key, before anything is added or pruned:
 | --- | --- |
 | `404` with `Function '<uuid>': Not found for account '…'`, or `410` | **dead** — not added, pruned if registered |
 | `404 page not found` (plain text) | route miss — try the next endpoint |
-| `2xx`, or `400`/`422` | ok — added if new |
-| timeout, `429`, `5xx`, `401`/`403`, all endpoints a route miss | unknown — kept if registered, **not** added if new; logged as `probe unknown <id> - <reason>` |
+| 2xx with nonempty `choices` or embedding `data` | ok, register if new |
+| All other responses, including 400/422, timeouts and rate limits | unknown, keep existing registrations and skip new ones |
 
-The "Not found for account" body comes from NVCF after the id was resolved to a
-function, so it holds on any endpoint. A bare `404 page not found` is the gateway
-not having that route for the model — an embedding model asked for chat. That is
-why the probe walks `/chat/completions` → `/embeddings` → `/completions`: on chat
-alone 11 ids answered `page not found`, and four of them
-(`nemotron-3.5-embed-1b`/`-8b`, `nemotron-3-embed-1b`,
-`llama-nemotron-embed-vl-1b-v2`) are alive on `/embeddings`. A `400`/`422` counts
-as ok because the model itself rejected the input, so its function is there —
-`nemotron-parse` answers `400` since it takes no text. The remaining answers are
-deliberately not "dead": the 2026-10-30 sweep had 7 timeouts at 45s (mostly new,
-busy flash models such as `glm-5.3-flash`) and two `500`s, none of them a dead
-model.
+A route miss on chat is common for embedding models. The probe tries chat,
+embeddings and completions in that order on bare 404s. NVIDIA also sends HTTP 400 for a temporarily unavailable function
+(`DEGRADED function cannot be invoked`, recorded as `degraded`). Invalid input can
+produce a 400 or 422 even for a specialized model that is still available.
+These responses cannot confirm a successful inference. A timeout also leaves
+the previous registration intact.
 
-Unknown is asymmetric on purpose. Keeping a registered row costs nothing, but
-adding on unknown would let one timeout, `429` or proxy blip mid-sweep re-register
-every dead model it hit for the next 3h. So only an id that answered is added; a
-new model that was merely busy is added on the next run it answers, and the
-`nvidia_nim/*` wildcard routes it in between. The summary line counts all three
-(`(N ok, N dead, N unknown)`), so a sweep that is mostly unknown — NVIDIA or the
-egress proxy struggling — shows up in the Job log instead of passing as a clean
-run.
+### Model monitoring
+
+Each run writes one `nim_sync` summary and a `nim_model` point per catalog or
+registered NIM id to InfluxDB database `litellm` (90 days). The points share
+the completion timestamp. The per-model fields include the last endpoint tried,
+HTTP code (0 for no HTTP response), a short reason, cumulative request time
+and whether the latest LiteLLM snapshot lists the id. Provider bodies and
+credentials are excluded. The personal Grafana dashboard `litellm-model-health`
+in folder AI combines these probes with actual LiteLLM traffic from
+`litellm-pg`. Copilot and Whisper are observed via traffic only.
+
+Check the last completion first. A gap over four hours warrants inspecting the
+CronJob and the metrics writer. No positive probes, skipped mass pruning,
+failed mutations and metrics write errors fail the job. Individual unknown
+responses are visible separately from a failed sweep.
 
 The DB snapshot the prune deletes from (`/model/info`) is read **after** the
 sweep, not before it, so a row changed in the UI during the minutes-long sweep is
@@ -621,16 +602,8 @@ judged as it is now.
 The probe also records **what the model is for**. The endpoint that answered `2xx`
 (`chat`, `embedding` or `completion`) is written into `model_info.mode`, on
 `/model/new` and as a diff-only PATCH like the limits below. LiteLLM passes `mode`
-through to `/v1/models` (`{"id": "nvidia/nemotron-3-embed-1b", …, "mode":
-"embedding"}`), next to the `chat` that the cost map already gives Copilot and the
-`rerank` the config gives the three rerankers. So a client can filter out the
-embedders instead of trying to chat with them. `mode` is a label only: LiteLLM
-still passes a chat call to an embedder straight through to NVIDIA, which answers
-`404 page not found`. A `400`/`422` sets no mode, because it proves the function
-exists but not which endpoint serves it, so the two `nemotron-parse` rows stay
-unlabelled. A row whose probe came back unknown keeps the mode it had. Verified
-2026-10-30: a PATCH of `model_info.mode` persists and shows in both `/model/info`
-and `/v1/models`.
+through to `/v1/models`. Clients should use the matching endpoint.
+An inconclusive probe preserves the previous mode.
 
 Guards, one per kind of stale:
 
@@ -645,26 +618,13 @@ Guards, one per kind of stale:
   have blocked forever. Instead that kind is skipped when **not a single** model
   answered ok in the run: then the account or NVIDIA is broken, not the models.
 
-A wrongly pruned model costs little: if it is alive on the next run it is still in
-the catalog, so it is re-added, and the `nvidia_nim/*` wildcard keeps it routable in
-between.
+Both prune paths require at least one confirmed response. A removed id
+must pass a new probe before clients can use it again.
 
-Cost: one call per id, a few for embedding models (~100 calls at 85 ids), with a
-`PROBE_GAP_S` (4s) sleep **before every** request and a `PROBE_TIMEOUT_S` (30s)
-cap on each — roughly 8–12 minutes per run. Because the sleep precedes each
-request, the sweep cannot exceed 60 / 4 = **15 requests/min** however fast NVIDIA
-answers; a 2s gap would have allowed 30 with instant 404s, which on top of the
-28-in-a-minute peak of real NIM traffic (see the `rpm` note below) is past the
-~40 RPM free tier if NVIDIA counts per key. At 15 the two together stay under it.
-
-The `db_model` guard was added 2026-10-24. The wildcard expands into three
-config-backed rerank entries taken from LiteLLM's own cost map
-(`nvidia_nim/nvidia/nv-rerankqa-mistral-4b-v3`,
-`nvidia_nim/nvidia/llama-3_2-nv-rerankqa-1b-v2`,
-`nvidia_nim/ranking/nvidia/llama-3.2-nv-rerankqa-1b-v2`). They are not in
-NVIDIA's `/models`, so every run picked them as stale, and `/model/delete`
-answered `400` because they are not DB rows: three `FAIL prune` lines per run,
-nothing actually wrong.
+Four workers share one start limiter across all endpoints. The default
+`PROBE_GAP_S` of four seconds limits starts to 15 per minute. A slow model
+can take up to `PROBE_TIMEOUT_S` (60 seconds per socket operation) while
+other probes continue. The Job has a 90-minute deadline and one retry.
 
 ### Price, rpm and token limits on the NIM models
 
@@ -892,5 +852,5 @@ router default; see
 kubectl -n litellm port-forward svc/litellm 4000:4000 &
 curl -s localhost:4000/v1/models -H "Authorization: Bearer <masterkey>"
 curl -s localhost:4000/v1/chat/completions -H "Authorization: Bearer <masterkey>" \
-  -d '{"model":"nvidia_nim/meta/llama-3.3-70b-instruct","messages":[{"role":"user","content":"hi"}]}'
+  -d '{"model":"<org>/<model-from-v1-models>","messages":[{"role":"user","content":"hi"}]}'
 ```
