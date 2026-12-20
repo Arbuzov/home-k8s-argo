@@ -1,0 +1,101 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: litellm-copilot-credits
+  namespace: litellm
+spec:
+  schedule: "*/15 * * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 150
+      ttlSecondsAfterFinished: 172800
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          containers:
+            - name: sync
+              image: python:3.12-alpine
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 96Mi
+              env:
+                - name: COPILOT_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: litellm-copilot-token
+                      key: access-token
+              command: ["python3", "-c"]
+              args:
+                - |
+                  import json
+                  import math
+                  import os
+                  from datetime import datetime, timezone
+                  from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+                  ACCOUNT = "https://api.github.com/copilot_internal/user"
+                  WRITE = "http://influxdb.influxdb.svc.cluster.local:8086/write?db=litellm&precision=s"
+
+
+                  class NoRedirect(HTTPRedirectHandler):
+                      def redirect_request(self, *args):
+                          return None
+
+
+                  def sample(account, now):
+                      quota = account["quota_snapshots"]["premium_interactions"]
+                      if (account.get("token_based_billing") is not True
+                              or quota.get("token_based_billing") is not True
+                              or quota.get("unlimited") is not False):
+                          raise ValueError("expected a metered Copilot credit allowance")
+                      fields = {
+                          "allowance": quota["entitlement"],
+                          "remaining": quota["quota_remaining"],
+                          "used": quota["credits_used"],
+                          "pct_left": quota["percent_remaining"],
+                      }
+                      for value in fields.values():
+                          if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
+                              raise ValueError("invalid credit amount")
+                      if fields["pct_left"] > 100 or fields["allowance"] <= 0:
+                          raise ValueError("invalid credit limit or percentage")
+                      stamp = datetime.fromisoformat(quota["timestamp_utc"])
+                      reset = datetime.fromisoformat(account["quota_reset_date_utc"])
+                      if (stamp.tzinfo is None or reset.tzinfo is None or reset <= now
+                              or not -60 <= (now - stamp).total_seconds() <= 1800):
+                          raise ValueError("stale or invalid Copilot snapshot")
+                      values = ",".join(f"{key}={float(value)}" for key, value in fields.items())
+                      return (f"copilot_credits {values},reset_at={int(reset.timestamp())}i,"
+                              f"observed_at={int(stamp.timestamp())}i {int(stamp.timestamp())}")
+
+
+                  def collect():
+                      http = build_opener(NoRedirect)
+                      req = Request(ACCOUNT, headers={
+                          "Authorization": "Bearer " + os.environ["COPILOT_TOKEN"].strip(),
+                          "Accept": "application/json",
+                          "User-Agent": "litellm-copilot-credits",
+                      })
+                      with http.open(req, timeout=25) as response:
+                          account = json.load(response)
+                      line = sample(account, datetime.now(timezone.utc))
+                      with http.open(WRITE, data=line.encode(), timeout=15) as response:
+                          if response.status != 204:
+                              raise RuntimeError("unexpected InfluxDB write status")
+                      print("Copilot credit snapshot recorded")
+
+
+                  if __name__ == "__main__":
+                      collect()
