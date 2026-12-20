@@ -56,15 +56,6 @@ spec:
                   PROBE_TIMEOUT = float(os.environ.get("PROBE_TIMEOUT_S", "60"))
                   FEATURED_URL = "https://assets.ngc.nvidia.com/products/api-catalog/featured-models.json"
 
-                  # GitHub Copilot: explicit models registered by name (no wildcard). Auth is via
-                  # the access-token mounted into the litellm pod, so no credentials are needed here.
-                  # Curated to ids that actually return content on the current subscription — the full
-                  # Copilot catalog also exposes gated (opus, gpt-5.5) and empty-response (gemini, kimi) ids.
-                  COPILOT = [
-                      "claude-sonnet-5",
-                      "claude-haiku-4.5",
-                  ]
-
                   def get(url, tok=None):
                       headers = {"Authorization": "Bearer " + tok} if tok else {}
                       return json.load(u.urlopen(u.Request(url, headers=headers), timeout=30))
@@ -231,19 +222,6 @@ spec:
                           errors += 1
                           print("FAIL nim", mid, e)
 
-                  # GitHub Copilot: explicit list, model_name prefixed for provenance
-                  for mid in COPILOT:
-                      name = "github_copilot/" + mid
-                      if name in existing:
-                          continue
-                      try:
-                          add(name, {"model": "github_copilot/" + mid})
-                          added += 1
-                          print("added copilot", mid)
-                      except Exception as e:
-                          errors += 1
-                          print("FAIL copilot", mid, e)
-
                   # Prune: delete NIM models that are gone - either the catalog no longer lists
                   # them, or it still does but the probe above got an affirmative "dead". Scope:
                   # only DB models we manage (is_managed_nim) - never the wildcard, its
@@ -294,7 +272,7 @@ spec:
                           errors += 1
                           print("FAIL prune", m["model_name"], e)
 
-                  # GitHub Copilot is paid for by subscription, not per token, but LiteLLM's cost map
+                  # Keep the local zero-price convention. The LiteLLM cost map
                   # (1.106.2) prices github_copilot/* at the upstream vendor's API rates - cache and
                   # >272k tiers included - so every call would log made-up spend. Zero every
                   # per-token price the cost map shows for the row: read from model_info (where
@@ -345,7 +323,8 @@ spec:
                         "(%d ok, %d dead, %d unknown), %d featured, %d copilot"
                         % (added, updated, removed, len(existing),
                            -1 if catalog is None else len(catalog), alive, len(dead_ids),
-                           len(health) - alive - len(dead_ids), len(featured), len(COPILOT)))
+                           len(health) - alive - len(dead_ids), len(featured),
+                         sum(is_managed_copilot(m) for m in info)))
 
                   # One timestamp per sweep. Use only bounded labels, never provider error bodies.
                   registered = {m["litellm_params"]["model"].removeprefix("nvidia_nim/")
