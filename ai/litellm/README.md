@@ -377,12 +377,19 @@ supported endpoint. It uses `chat` when Chat Completions is available and
 `responses` for Responses-only models. Use the exact `github_copilot/<id>`
 from LiteLLM. Council clients using Chat Completions need a chat model.
 
-New IDs and endpoint changes require a nonempty text reply before registration
-or update. Unchanged entries do not consume daily inference requests. If a
-registered ID disappears, a short probe must confirm retirement (410 or an
-explicit model_not_found or model_deprecated error). An explicitly disabled
-policy also retires the ID. A missing catalog, a disjoint catalog or a large
-loss blocks the sync. Ambiguous failures preserve registrations. The job
+Before discovery and before each inference probe, the job checks the
+personal subscription via GitHub's `/copilot_internal/user`. It requires
+chat access, token billing and disabled overage for chat and premium
+interactions. Unverified billing stops the run. Exhausted credits defer
+new probes until a later run. The GitHub account budget enforces the
+spending limit for normal requests. The CronJob cannot enforce a budget
+on client traffic or change GitHub billing settings.
+
+New IDs and endpoint changes require a nonempty reply and can consume
+included AI credits. Stable and ineligible models receive no inference
+probes. Removal requires two matching lists of eligible models, including
+when a model disappears, becomes hidden or loses policy access. An empty
+or disjoint list or a large loss blocks changes. The job
 only manages unique DB rows whose public name matches the provider model,
 without custom keys, credentials or endpoints. Check the job logs for
 unresolved probes. A successful catalog check cannot guarantee liveness
@@ -722,11 +729,10 @@ How the override works:
   drops prices from `model_info`). LiteLLM mirrors the zeros into `model_info`.
 - **Idempotent:** the diff is taken against `litellm_params`, so a zeroed row
   produces no PATCH even if some tier is not mirrored back.
-- **New rows:** the Job reads `/model/info` again before the update pass, so a
-  Copilot id added to `COPILOT` gets its zeros in the same run.
-- **Scope:** every DB row whose `litellm_params.model` starts with
-  `github_copilot/`, not only the ids in `COPILOT` — none of them is billed per
-  token.
+- **New rows** receive zero base prices at registration. The NIM job
+  reconciles additional local cost fields on its next run.
+- **Scope** covers all DB rows with a `github_copilot/` provider model.
+  The local zero price has no effect on GitHub AI credit usage.
 
 `ttlSecondsAfterFinished: 86400` on the job template: failed sync jobs linger
 (`failedJobsHistoryLimit: 3`) and Argo CD aggregates child-Job health, so a
