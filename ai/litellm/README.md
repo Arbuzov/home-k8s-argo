@@ -635,14 +635,19 @@ Job's key, before anything is added or pruned:
 | `404` with `Function '<uuid>': Not found for account '…'`, or `410` | **dead** — not added, pruned if registered |
 | `404 page not found` (plain text) | route miss — try the next endpoint |
 | 2xx with nonempty `choices` or embedding `data` | ok, register if new |
+| HTTP 400 with `DEGRADED function cannot be invoked` | unknown, hide after two consecutive matching probes |
 | All other responses, including 400/422, timeouts and rate limits | unknown, keep existing registrations and skip new ones |
 
 A route miss on chat is common for embedding models. The probe tries chat,
-embeddings and completions in that order on bare 404s. NVIDIA also sends HTTP 400 for a temporarily unavailable function
-(`DEGRADED function cannot be invoked`, recorded as `degraded`). Invalid input can
-produce a 400 or 422 even for a specialized model that is still available.
-These responses cannot confirm a successful inference. A timeout also leaves
-the previous registration intact.
+embeddings and completions in that order on bare 404s. Specialized models can
+reject the probe input with 400 or 422 even when available.
+
+NVIDIA can keep a temporarily unavailable model in the catalog for hours.
+On the second consecutive HTTP 400 with the explicit `degraded` reason, the
+job removes its managed LiteLLM registration. It continues probing the catalog
+id every three hours and restores the registration on the first valid response.
+The model stays `unknown` in the probe history, with `registered=0` while hidden.
+The removal counts toward `pruned` and has a separate log message.
 
 ### Model monitoring
 
@@ -682,9 +687,13 @@ Guards, one per kind of stale:
   sweep had 54 at once, which any cap sized for a short catalog (21 at 85) would
   have blocked forever. Instead that kind is skipped when **not a single** model
   answered ok in the run: then the account or NVIDIA is broken, not the models.
+- **Repeated DEGRADED** — the previous probe must match the exact model id and
+  timestamp of the latest `nim_sync` point in InfluxDB. A failed previous run,
+  missing history, a read error or any intervening result skips this removal.
+  The job never searches further back for a matching failure.
 
-Both prune paths require at least one confirmed response. A removed id
-must pass a new probe before clients can use it again.
+All three prune paths require at least one confirmed response in the current run.
+A removed id must pass a new probe before clients can use it again.
 
 Four workers share one start limiter across all endpoints. The default
 `PROBE_GAP_S` of four seconds limits starts to 15 per minute. A slow model
