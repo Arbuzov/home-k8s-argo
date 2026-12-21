@@ -46,8 +46,10 @@ spec:
                   import json, os, re, threading, time, urllib.request as u
                   from concurrent.futures import ThreadPoolExecutor
                   from urllib.error import HTTPError
+                  from urllib.parse import urlencode
 
                   LL = "http://litellm:4000"
+                  INFLUX = "http://influxdb.influxdb.svc.cluster.local:8086"
                   KEY = os.environ["LITELLM_MASTER_KEY"]
                   NIM_KEY = os.environ["NVIDIA_NIM_API_KEY"]
                   NIM_BASE = os.environ["NVIDIA_NIM_API_BASE"].rstrip("/")
@@ -59,6 +61,23 @@ spec:
                   def get(url, tok=None):
                       headers = {"Authorization": "Bearer " + tok} if tok else {}
                       return json.load(u.urlopen(u.Request(url, headers=headers), timeout=30))
+
+                  def history(query):
+                      result = get(INFLUX + "/query?" + urlencode({"db": "litellm", "q": query}))["results"][0]
+                      if "error" in result:
+                          raise ValueError("InfluxDB query failed")
+                      return [dict(zip(series["columns"], row))
+                              for series in result.get("series", []) for row in series["values"]]
+
+                  def previous_degraded():
+                      # Anchor to the last sweep, so a timeout or a missing point breaks the streak.
+                      last = history("SELECT finished,failed FROM nim_sync ORDER BY time DESC LIMIT 1")
+                      if not last or last[0]["failed"] != 0:
+                          return set()
+                      stamp = int(last[0]["finished"])
+                      rows = history(f"SELECT model,reason FROM nim_model WHERE time = {stamp}s "
+                                     "AND http = 400 AND reason = 'degraded'")
+                      return {row["model"] for row in rows}
 
                   def send(path, body, method="POST"):
                       req = u.Request(LL + path, data=json.dumps(body).encode(), method=method,
@@ -199,6 +218,13 @@ spec:
                   modes = {mid: r[1] for mid, r in results.items() if r[0] == "ok"}
                   alive = sum(1 for s in health.values() if s == "ok")
                   dead_ids = {mid for mid, s in health.items() if s == "dead"}
+                  degraded = {mid for mid, r in results.items() if r[2:4] == (400, "degraded")}
+                  hide = set()
+                  if alive and degraded:
+                      try:
+                          hide = degraded & previous_degraded()
+                      except Exception as e:
+                          print("SKIP degraded pruning: probe history unavailable", type(e).__name__)
 
                   # Read the DB only now: the sweep takes minutes, and the prune below deletes
                   # by the ids in this snapshot.
@@ -222,8 +248,7 @@ spec:
                           errors += 1
                           print("FAIL nim", mid, e)
 
-                  # Prune: delete NIM models that are gone - either the catalog no longer lists
-                  # them, or it still does but the probe above got an affirmative "dead". Scope:
+                  # Prune missing, dead or repeatedly degraded NIM registrations. Scope:
                   # only DB models we manage (is_managed_nim) - never the wildcard, its
                   # config-backed expansions or github_copilot/*. When the fetch failed outright
                   # (catalog is None) the loop below sees no candidates, so a failed catalog can
@@ -237,15 +262,15 @@ spec:
                   catalog_full = catalog or []
                   PRUNE_CAP = max(15, len(catalog_full) // 4)
                   catalog_set = set(catalog_full)
-                  gone, dead = [], []
+                  gone, unavailable = [], []
                   for m in (info if catalog is not None else []):
                       if not is_managed_nim(m):
                           continue
                       nid = m["litellm_params"]["model"][len("nvidia_nim/"):]
                       if nid not in catalog_set:
                           gone.append(m)
-                      elif nid in dead_ids:
-                          dead.append(m)
+                      elif nid in dead_ids or nid in hide:
+                          unavailable.append(m)
                   stale = []
                   if gone and (not alive or len(gone) > PRUNE_CAP):
                       errors += 1
@@ -253,11 +278,11 @@ spec:
                             " this run" % (len(gone), PRUNE_CAP))
                   else:
                       stale += gone
-                  if dead and not alive:
+                  if unavailable and not alive:
                       print("SKIP prune: %d models probe dead but none answered - account or NVIDIA"
-                            " problem, not the models" % len(dead))
+                            " problem, not the models" % len(unavailable))
                   else:
-                      stale += dead
+                      stale += unavailable
                   removed = 0
                   for m in stale:
                       mid = (m.get("model_info") or {}).get("id")
@@ -267,7 +292,8 @@ spec:
                       try:
                           delete(mid)
                           removed += 1
-                          print("pruned", m["model_name"])
+                          nid = m["litellm_params"]["model"].removeprefix("nvidia_nim/")
+                          print("hidden after two DEGRADED probes" if nid in hide else "pruned", m["model_name"])
                       except Exception as e:
                           errors += 1
                           print("FAIL prune", m["model_name"], e)
@@ -347,7 +373,7 @@ spec:
                                f'unknown={unknown}i,registered={len(registered)}i,unverified={unverified}i,'
                                f'added={added}i,pruned={removed}i,errors={errors}i,failed={failed}i,'
                                f'finished={stamp}i {stamp}')
-                  with u.urlopen("http://influxdb.influxdb.svc.cluster.local:8086/write?db=litellm&precision=s",
+                  with u.urlopen(INFLUX + "/write?db=litellm&precision=s",
                                  data="\n".join(lines).encode(), timeout=15) as response:
                       if response.status != 204:
                           raise RuntimeError("unexpected metrics response")
