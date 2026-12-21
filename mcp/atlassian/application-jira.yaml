@@ -18,8 +18,8 @@ spec:
           - streamable-http
           - --stateless
         image:
-          repository: ghcr.io/sooperset/mcp-atlassian
-          tag: 0.24.10
+          repository: ghcr.io/arbuzov/mcp-atlassian
+          tag: 0.24.10-fork.2
         env:
           ALLOW_GLOBAL_CRED_FALLBACK: "true"
           MCP_VERY_VERBOSE: false
