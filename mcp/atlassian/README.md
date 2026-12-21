@@ -17,7 +17,11 @@ reachable directly and needs none of this.
 
 ## MCP backend authentication
 
-Jira and Confluence use the upstream `ghcr.io/sooperset/mcp-atlassian:0.24.10` image.
+Jira and Confluence use `ghcr.io/arbuzov/mcp-atlassian:0.24.10-fork.2`.
+The fork preserves native Jira wiki markup when callers set
+`description_format="wiki"` on both `jira_get_issue` and `jira_update_issue`.
+Omitting this option keeps the default Markdown conversion.
+
 The shared gateway authenticates clients and LiteLLM forwards requests to
 the internal services without Atlassian authorization headers. The server
 uses the existing service credentials for these requests when
