@@ -113,6 +113,13 @@ InfluxDB database `homepage` (RP `one_year`, 365d), n8n workflow
 `Homepage Click Tracker` (`24HSyffBxzdQ9C8S`), Grafana datasource
 `influxdb-homepage`, dashboard `homepage-clicks`.
 
+## LocalStack status
+
+The System tile links to the [LocalStack](../localstack/README.md) health
+response on the LAN. Homepage checks the same path through Kubernetes DNS
+so the indicator also works when the browser is outside the home network.
+The AWS endpoint has no public ingress.
+
 ## Secrets and `{{HOMEPAGE_VAR_*}}` substitution
 
 The homepage app substitutes `{{HOMEPAGE_VAR_*}}` placeholders at runtime from
