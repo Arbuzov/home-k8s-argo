@@ -14,6 +14,14 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [kube-master, kube-worker-3]
       securityContext:
         runAsNonRoot: true
         runAsUser: 101
@@ -55,6 +63,17 @@ spec:
         - name: collector
           image: localstack/localstack:4.14.0
           command: ["/usr/local/bin/python", "-IBu", "/config/collect.py"]
+          livenessProbe:
+            exec:
+              command:
+                - /usr/local/bin/python
+                - -IS
+                - -c
+                - "import os, time, sys; sys.exit(time.time() - os.stat('/page/dashboard.html').st_mtime > 240)"
+            initialDelaySeconds: 120
+            timeoutSeconds: 5
+            periodSeconds: 60
+            failureThreshold: 2
           env:
             - name: AWS_EC2_METADATA_DISABLED
               value: "true"

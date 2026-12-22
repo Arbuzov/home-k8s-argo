@@ -42,6 +42,14 @@ spec:
                 key: HOMEPAGE_VAR_WORK_GRAFANA_URL
         image:
           tag: v2.10.0
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: In
+                      values: [kube-master, kube-worker-3]
         config:
           settings:
             theme: dark
