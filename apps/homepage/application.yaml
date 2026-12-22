@@ -150,8 +150,8 @@ spec:
                     href: https://dev.whitediver.keenetic.link/prometheus
                 - LocalStack:
                     icon: https://github.com/localstack.png
-                    description: AWS emulator · LAN status
-                    href: http://192.168.99.44:4566/_localstack/health
+                    description: AWS resources · Read only
+                    href: https://homepage.whitediver.keenetic.link/localstack
                     siteMonitor: http://localstack.localstack.svc.cluster.local:4566/_localstack/health
 
           widgets:

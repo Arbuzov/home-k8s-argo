@@ -115,10 +115,9 @@ InfluxDB database `homepage` (RP `one_year`, 365d), n8n workflow
 
 ## LocalStack status
 
-The System tile links to the [LocalStack](../localstack/README.md) health
-response on the LAN. Homepage checks the same path through Kubernetes DNS
-so the indicator also works when the browser is outside the home network.
-The AWS endpoint has no public ingress.
+The System tile opens the [owner-only resource dashboard](../localstack-ui/README.md).
+The shared availability indicator still checks LocalStack health through
+Kubernetes DNS. The AWS endpoint has no public ingress.
 
 ## Secrets and `{{HOMEPAGE_VAR_*}}` substitution
 
