@@ -4,6 +4,9 @@ The Homepage **System → LocalStack** tile opens
 [the resource dashboard](https://homepage.whitediver.keenetic.link/localstack).
 This separate Application shares the emulator's namespace. Deploying it
 does not restart [LocalStack](../localstack/README.md) or reset its data.
+Both Applications can create the namespace on a fresh cluster. The dashboard
+and Homepage run on the two larger nodes to avoid crowding the small workers
+when LocalStack is already running there.
 
 ## Access
 
@@ -36,5 +39,7 @@ configuration are excluded from the page.
 The collector replaces the snapshot atomically and waits 60 seconds
 between runs. Reload to see the latest snapshot and check its Moscow
 timestamp. A dash means an inactive service or an unavailable result,
-while zero indicates a successful empty list. Kustomize changes the
+while zero indicates a successful empty list. The collector checks the
+snapshot age once a minute and restarts after two consecutive checks
+with a missing file or a snapshot older than four minutes. Kustomize changes the
 ConfigMap name on edits to roll out the new code and nginx configuration.

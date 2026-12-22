@@ -44,7 +44,7 @@ def inventory(service, operation, key, field):
                     name = name.rsplit(":", 1)[-1]
                 names.append(escape(name))
                 if len(names) > 100:
-                    return names
+                    return sorted(names)
         return sorted(names)
 
 

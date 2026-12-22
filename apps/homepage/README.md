@@ -119,6 +119,10 @@ The System tile opens the [owner-only resource dashboard](../localstack-ui/READM
 The shared availability indicator still checks LocalStack health through
 Kubernetes DNS. The AWS endpoint has no public ingress.
 
+Schedule Homepage on the two larger nodes. On the 810 MiB worker already
+running Grafana and LocalStack, adding Homepage and the dashboard coincided
+with timeouts on the Homepage API and missing node metrics.
+
 ## Secrets and `{{HOMEPAGE_VAR_*}}` substitution
 
 The homepage app substitutes `{{HOMEPAGE_VAR_*}}` placeholders at runtime from
