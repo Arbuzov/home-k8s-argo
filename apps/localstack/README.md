@@ -1,25 +1,24 @@
 # localstack
 
-A local AWS cloud stack for testing against S3/SQS/Lambda/etc. without a real
+A local AWS emulator for testing services such as S3 and SQS without a real
 AWS account. Deployed from the official chart at `https://helm.localstack.cloud`
-(chart `localstack`, pinned to `0.7.0`).
+(chart `localstack`, pinned to `0.7.1`).
 
 This file holds the rationale that, by repo convention, must **not** live as
 comments inside `application.yaml` (see the root `CLAUDE.md`).
 
-## `image.repository: localstack/localstack`
+## Community image pin
 
-The chart's default image is `localstack/localstack-pro`, which requires a
-`LOCALSTACK_AUTH_TOKEN` (a paid license) to start at all. This repo carries no
-credentials, so the image is switched to the free community edition instead —
-no auth token, no Secret needed.
+Use `localstack/localstack:4.14.0` without injecting `LOCALSTACK_AUTH_TOKEN`.
+The [unified image](https://blog.localstack.cloud/localstack-for-aws-release-2026-03-0/)
+requires activation from 2026.03 onward. The floating `latest` tag pulled
+2026.10.0, which exited with code 55 when activation returned `access.restricted`.
+The existing Kubernetes Secret can remain unused.
 
-## `extraEnvVars: LOCALSTACK_AUTH_TOKEN`
-
-Wired to the `localstack` Secret (`kubectl create secret generic localstack
---from-literal=LOCALSTACK_AUTH_TOKEN=<token> -n localstack`). Not required to
-run the community image, but activates the freemium license tier (extra
-service coverage) once the token is present.
+This [legacy Community release](https://blog.localstack.cloud/the-road-ahead-for-localstack/)
+has limited service coverage and receives no security backports. Keep it on
+the trusted LAN. Before upgrading, verify activation and restore the token
+reference from the `localstack` Secret for releases that require it.
 
 ## `resources.requests` and long probe tolerances
 

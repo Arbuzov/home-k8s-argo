@@ -15,12 +15,7 @@ spec:
       values: |
         image:
           repository: localstack/localstack
-        extraEnvVars:
-          - name: LOCALSTACK_AUTH_TOKEN
-            valueFrom:
-              secretKeyRef:
-                name: localstack
-                key: LOCALSTACK_AUTH_TOKEN
+          tag: "4.14.0"
         resources:
           requests:
             cpu: 250m
