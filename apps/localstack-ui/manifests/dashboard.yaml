@@ -1,0 +1,120 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: localstack-ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: localstack-ui
+  template:
+    metadata:
+      labels:
+        app: localstack-ui
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          image: nginx:1.30.8-alpine
+          command: [nginx, -c, /config/nginx.conf, -g, "daemon off;"]
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 5m
+              memory: 12Mi
+            limits:
+              memory: 48Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: page
+              mountPath: /page
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+        - name: collector
+          image: localstack/localstack:4.14.0
+          command: ["/usr/local/bin/python", "-IBu", "/config/collect.py"]
+          env:
+            - name: AWS_EC2_METADATA_DISABLED
+              value: "true"
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 160Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: page
+              mountPath: /page
+      volumes:
+        - name: config
+          configMap:
+            name: localstack-ui
+        - name: page
+          emptyDir:
+            sizeLimit: 8Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 8Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: localstack-ui
+spec:
+  selector:
+    app: localstack-ui
+  ports:
+    - port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: localstack-ui
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.mcp.svc.cluster.local/oauth2/auth
+    nginx.ingress.kubernetes.io/auth-signin: https://notes.whitediver.keenetic.link/oauth2/start?rd=https://homepage.whitediver.keenetic.link/localstack
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: homepage.whitediver.keenetic.link
+      http:
+        paths:
+          - path: /localstack
+            pathType: Exact
+            backend:
+              service:
+                name: localstack-ui
+                port:
+                  number: 80
