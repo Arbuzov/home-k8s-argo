@@ -3,6 +3,18 @@
 Workflow automation, backed by a co-deployed Postgres 15 + Redis. The
 chart is `8gears/n8n` from the 8gears OCI registry.
 
+## Landing page
+
+The Homepage tile links to `/`. The `n8n-personal` Ingress redirects only
+that exact path to the Personal project's workflow folders. The target uses
+HTTPS explicitly because Keenetic terminates TLS before ingress-nginx.
+Overview remains available at `/home/workflows`. If the personal project
+is recreated, update the project ID in the redirect URL.
+
+The separate `n8n-landing` Application keeps the redirect outside the chart.
+Chart 2.1.1 hashes all Helm values into the worker pod template, so even
+adding an Ingress to `extraManifests` would restart the single worker.
+
 ## Required out-of-band secrets
 
 Two Secrets must exist in the `n8n` namespace **before** the Application
