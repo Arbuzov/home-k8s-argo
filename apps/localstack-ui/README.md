@@ -29,9 +29,11 @@ disabled. The read-only filesystem keeps endpoint configuration ephemeral.
 The startup warning about saving `endpoints.json` is expected. StackPort uses
 the endpoint supplied by the deployment in memory.
 
-Readiness and liveness send an anonymous HTTP request to the loopback
-listener. Only the expected 403 passes. This checks the server and the
-owner gate without depending on Google or the emulator's availability.
+Kubernetes probes use HTTP through nginx to the StackPort event loop.
+The exact GET /healthz check returns a fixed response without calling
+Google, the upstream routes or LocalStack. Spawning a Python process per
+probe previously caused timeouts and a restart under node CPU pressure.
+Allow up to five minutes for a cold start on ARM.
 
 The FastAPI middleware allows the dashboard, static assets and specific
 list routes for S3, SQS, DynamoDB, SNS, Lambda and CloudFormation. It
