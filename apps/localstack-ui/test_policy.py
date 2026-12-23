@@ -22,9 +22,15 @@ class PolicyTest(unittest.IsolatedAsyncioTestCase):
         ])))
         return await policy.restrict(Request(self.scope), self.backend)
 
+    async def test_health_is_static(self):
+        response = await self.call("/healthz", email="")
+        self.assertEqual(json.loads(response.body), {"ok": True})
+        self.backend.assert_not_called()
+
     async def test_denied_before_dispatch(self):
         for args in [
             ("/", "GET", ""), ("/api/stats", "GET", "other@example.com"),
+            ("/healthz/", "GET", ""), ("/healthz", "POST", ""),
             ("/api/endpoints", "POST"), ("/api/s3/buckets", "DELETE"),
             ("/api/lambda/functions/demo/invoke", "POST"), ("/api/try-it", "POST"),
             ("/api/s3/buckets/demo/objects/file",), ("/api/sqs/queues/demo/messages",),

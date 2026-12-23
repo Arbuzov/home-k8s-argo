@@ -28,6 +28,9 @@ LISTS = {
 
 @app.middleware("http")
 async def restrict(request, call_next):
+    if request.scope["path"] == "/healthz" and request.method == "GET":
+        return JSONResponse({"ok": True})
+
     if request.headers.get("x-auth-request-email") != OWNER:
         return JSONResponse({"detail": "Owner access required"}, status_code=403)
 

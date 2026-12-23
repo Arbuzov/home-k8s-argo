@@ -42,9 +42,9 @@ spec:
             capabilities:
               drop: [ALL]
           readinessProbe:
-            httpGet:
-              path: /healthz
+            tcpSocket:
               port: http
+            timeoutSeconds: 5
           resources:
             requests:
               cpu: 5m
@@ -74,21 +74,22 @@ spec:
             - none
             - --no-proxy-headers
             - --no-access-log
+          startupProbe:
+            httpGet: &httpCheck
+              path: /healthz
+              port: 8080
+            timeoutSeconds: 5
+            periodSeconds: 10
+            failureThreshold: 30
           readinessProbe:
-            exec: &httpCheck
-              command:
-                - python
-                - -S
-                - -c
-                - "import http.client, sys; c = http.client.HTTPConnection('127.0.0.1', 8081, timeout=3); c.request('GET', '/'); sys.exit(c.getresponse().status != 403)"
+            httpGet: *httpCheck
             timeoutSeconds: 5
             periodSeconds: 10
           livenessProbe:
-            exec: *httpCheck
-            initialDelaySeconds: 90
-            timeoutSeconds: 5
+            httpGet: *httpCheck
+            timeoutSeconds: 10
             periodSeconds: 30
-            failureThreshold: 3
+            failureThreshold: 5
           env:
             - name: HOME
               value: /tmp
