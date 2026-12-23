@@ -29,6 +29,10 @@ disabled. The read-only filesystem keeps endpoint configuration ephemeral.
 The startup warning about saving `endpoints.json` is expected. StackPort uses
 the endpoint supplied by the deployment in memory.
 
+Readiness and liveness send an anonymous HTTP request to the loopback
+listener. Only the expected 403 passes. This checks the server and the
+owner gate without depending on Google or the emulator's availability.
+
 The FastAPI middleware allows the dashboard, static assets and specific
 list routes for S3, SQS, DynamoDB, SNS, Lambda and CloudFormation. It
 discards client endpoint overrides and keeps only S3 folder navigation

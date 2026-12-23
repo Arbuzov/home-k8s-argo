@@ -4,7 +4,7 @@ namespace: localstack
 resources:
   - dashboard.yaml
 configMapGenerator:
-  - name: localstack-ui
+  - name: stackport
     files:
       - nginx.conf
       - policy.py

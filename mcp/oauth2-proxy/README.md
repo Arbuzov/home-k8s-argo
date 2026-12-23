@@ -2,6 +2,7 @@
 
 Google login in front of hosts that ship no authentication of their own. It
 currently protects `notes.*` (`mcp/ignis`), `homepage.*` (`apps/homepage`),
+`stackport.*` ([owner only](../../apps/localstack-ui/README.md)),
 `esphome.*` (`apps/esphome`) and `dev.*/prometheus` (`observability/prometheus`).
 nginx asks this proxy about every request through `auth_request` and sends the
 browser to Google when there is no session.

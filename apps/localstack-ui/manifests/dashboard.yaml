@@ -1,16 +1,16 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: localstack-ui
+  name: stackport
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: localstack-ui
+      app: stackport
   template:
     metadata:
       labels:
-        app: localstack-ui
+        app: stackport
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -75,14 +75,20 @@ spec:
             - --no-proxy-headers
             - --no-access-log
           readinessProbe:
-            exec:
+            exec: &httpCheck
               command:
                 - python
                 - -S
                 - -c
-                - "import socket; socket.create_connection(('127.0.0.1', 8081), timeout=3).close()"
+                - "import http.client, sys; c = http.client.HTTPConnection('127.0.0.1', 8081, timeout=3); c.request('GET', '/'); sys.exit(c.getresponse().status != 403)"
             timeoutSeconds: 5
             periodSeconds: 10
+          livenessProbe:
+            exec: *httpCheck
+            initialDelaySeconds: 90
+            timeoutSeconds: 5
+            periodSeconds: 30
+            failureThreshold: 3
           env:
             - name: HOME
               value: /tmp
@@ -126,7 +132,7 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: localstack-ui
+            name: stackport
         - name: tmp
           emptyDir:
             sizeLimit: 8Mi
@@ -134,10 +140,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: localstack-ui
+  name: stackport
 spec:
   selector:
-    app: localstack-ui
+    app: stackport
   ports:
     - port: 80
       targetPort: http
@@ -145,7 +151,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: localstack-ui
+  name: stackport
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "false"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "150"
@@ -161,6 +167,6 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: localstack-ui
+                name: stackport
                 port:
                   number: 80
