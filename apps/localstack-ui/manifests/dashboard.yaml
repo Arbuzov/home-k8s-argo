@@ -1,16 +1,16 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: localstack-ui
+  name: stackport
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: localstack-ui
+      app: stackport
   template:
     metadata:
       labels:
-        app: localstack-ui
+        app: stackport
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -55,28 +55,65 @@ spec:
             - name: config
               mountPath: /config
               readOnly: true
-            - name: page
-              mountPath: /page
-              readOnly: true
             - name: tmp
               mountPath: /tmp
-        - name: collector
-          image: localstack/localstack:4.14.0
-          command: ["/usr/local/bin/python", "-IBu", "/config/collect.py"]
-          livenessProbe:
-            exec:
+        - name: stackport
+          image: davireis/stackport:0.4.16@sha256:65aa8402c2340da856b84e6a6e500e274d7616645034756e73dfa9edb0649b58
+          command:
+            - python
+            - -m
+            - uvicorn
+            - policy:app
+            - --app-dir
+            - /config
+            - --host
+            - 127.0.0.1
+            - --port
+            - "8081"
+            - --ws
+            - none
+            - --no-proxy-headers
+            - --no-access-log
+          readinessProbe:
+            exec: &httpCheck
               command:
-                - /usr/local/bin/python
-                - -IS
+                - python
+                - -S
                 - -c
-                - "import os, time, sys; sys.exit(time.time() - os.stat('/page/dashboard.html').st_mtime > 240)"
-            initialDelaySeconds: 120
+                - "import http.client, sys; c = http.client.HTTPConnection('127.0.0.1', 8081, timeout=3); c.request('GET', '/'); sys.exit(c.getresponse().status != 403)"
             timeoutSeconds: 5
-            periodSeconds: 60
-            failureThreshold: 2
+            periodSeconds: 10
+          livenessProbe:
+            exec: *httpCheck
+            initialDelaySeconds: 90
+            timeoutSeconds: 5
+            periodSeconds: 30
+            failureThreshold: 3
           env:
+            - name: HOME
+              value: /tmp
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: AWS_ENDPOINT_URL
+              value: http://localstack.localstack.svc.cluster.local:4566
+            - name: AWS_REGION
+              value: us-east-1
+            - name: AWS_ACCESS_KEY_ID
+              value: test
+            - name: AWS_SECRET_ACCESS_KEY
+              value: test
             - name: AWS_EC2_METADATA_DISABLED
               value: "true"
+            - name: STACKPORT_ALLOW_WRITES
+              value: "false"
+            - name: STACKPORT_LEARN
+              value: "false"
+            - name: STACKPORT_SERVICES
+              value: s3,sqs,dynamodb,sns,lambda,cloudformation
+            - name: STACKPORT_PROBE_WORKERS
+              value: "1"
+            - name: STACKPORT_CACHE_TTL
+              value: "30"
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -84,23 +121,18 @@ spec:
               drop: [ALL]
           resources:
             requests:
-              cpu: 10m
-              memory: 64Mi
-            limits:
+              cpu: 75m
               memory: 160Mi
+            limits:
+              memory: 384Mi
           volumeMounts:
             - name: config
               mountPath: /config
               readOnly: true
-            - name: page
-              mountPath: /page
       volumes:
         - name: config
           configMap:
-            name: localstack-ui
-        - name: page
-          emptyDir:
-            sizeLimit: 8Mi
+            name: stackport
         - name: tmp
           emptyDir:
             sizeLimit: 8Mi
@@ -108,10 +140,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: localstack-ui
+  name: stackport
 spec:
   selector:
-    app: localstack-ui
+    app: stackport
   ports:
     - port: 80
       targetPort: http
@@ -119,21 +151,22 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: localstack-ui
+  name: stackport
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "150"
     nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.mcp.svc.cluster.local/oauth2/auth
-    nginx.ingress.kubernetes.io/auth-signin: https://notes.whitediver.keenetic.link/oauth2/start?rd=https://homepage.whitediver.keenetic.link/localstack
+    nginx.ingress.kubernetes.io/auth-signin: https://notes.whitediver.keenetic.link/oauth2/start?rd=https://stackport.whitediver.keenetic.link/
 spec:
   ingressClassName: nginx
   rules:
-    - host: homepage.whitediver.keenetic.link
+    - host: stackport.whitediver.keenetic.link
       http:
         paths:
-          - path: /localstack
-            pathType: Exact
+          - path: /
+            pathType: Prefix
             backend:
               service:
-                name: localstack-ui
+                name: stackport
                 port:
                   number: 80
