@@ -116,7 +116,7 @@ spec:
             - name: STACKPORT_LEARN
               value: "false"
             - name: STACKPORT_SERVICES
-              value: s3,sqs,dynamodb,sns,lambda,cloudformation,route53
+              value: s3,sqs,dynamodb,sns,lambda,cloudformation,route53,iam,logs,ssm,secretsmanager,kinesis,events,ec2,kms,stepfunctions,monitoring,ses,acm,apigateway,firehose,scheduler,es
             - name: STACKPORT_PROBE_WORKERS
               value: "1"
             - name: STACKPORT_CACHE_TTL
