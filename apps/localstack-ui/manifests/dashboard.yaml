@@ -106,7 +106,13 @@ spec:
             - name: AWS_EC2_METADATA_DISABLED
               value: "true"
             - name: STACKPORT_ALLOW_WRITES
-              value: "false"
+              value: "true"
+            - name: STACKPORT_ALLOWED_HOSTS
+              value: stackport.whitediver.keenetic.link
+            - name: STACKPORT_S3_MAX_UPLOAD_MB
+              value: "16"
+            - name: TMPDIR
+              value: /uploads
             - name: STACKPORT_LEARN
               value: "false"
             - name: STACKPORT_SERVICES
@@ -130,13 +136,18 @@ spec:
             - name: config
               mountPath: /config
               readOnly: true
+            - name: uploads
+              mountPath: /uploads
       volumes:
         - name: config
           configMap:
             name: stackport
         - name: tmp
           emptyDir:
-            sizeLimit: 8Mi
+            sizeLimit: 64Mi
+        - name: uploads
+          emptyDir:
+            sizeLimit: 64Mi
 ---
 apiVersion: v1
 kind: Service
@@ -156,6 +167,7 @@ metadata:
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "false"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "150"
+    nginx.ingress.kubernetes.io/proxy-body-size: "17m"
     nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.mcp.svc.cluster.local/oauth2/auth
     nginx.ingress.kubernetes.io/auth-signin: https://notes.whitediver.keenetic.link/oauth2/start?rd=https://stackport.whitediver.keenetic.link/
 spec:

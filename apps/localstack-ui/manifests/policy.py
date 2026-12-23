@@ -1,35 +1,45 @@
 """Constrain the upstream StackPort API behind the pod's authenticating proxy."""
 
-import json
 import re
+import socket
+import sys
 import threading
 from pathlib import Path
-from urllib.parse import urlencode
 
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 import lab
+from backend.config import endpoint_store
 from backend.main import app
 
 OWNER = "info@whitediver.com"
-PAGES = {"/", "/resources", "/settings", "/about", "/favicon.svg", "/stackport-logo.svg"}
+ORIGIN = "https://stackport.whitediver.keenetic.link"
+HOST = "localstack.localstack.svc.cluster.local"
+ENDPOINT = f"http://{HOST}:4566"
+PAGES = {"/", "/resources", "/settings", "/about", "/favicon.svg", "/stackport-logo.svg",
+         "/activity", "/explorer"}
 SERVICES = {"s3", "sqs", "dynamodb", "sns", "lambda", "cloudformation", "route53"}
 PAGES.update(f"/resources/{service}" for service in SERVICES)
 ASSET = re.compile(r"/(?:assets/[A-Za-z0-9_.-]+|aws-icons/[A-Za-z0-9_-]+\.svg)")
-OBJECT_LIST = re.compile(r"/api/s3/buckets/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/objects")
-ZONE_DETAIL = re.compile(r"/api/resources/route53/hosted_zones/(?:/hostedzone/)?[A-Za-z0-9_-]{1,64}")
 LAB_LOCK = threading.Lock()
-FUNCTIONS = "/api/lambda/functions"
-FUNCTION_FIELDS = {
-    "FunctionName", "FunctionArn", "Runtime", "Handler", "CodeSize", "Timeout",
-    "MemorySize", "LastModified", "Version", "Architectures", "PackageType", "State",
-}
-LISTS = {
-    "/api/endpoints", "/api/health", "/api/stats", "/api/s3/buckets",
-    "/api/s3/upload-config", "/api/sqs/queues", "/api/dynamodb/tables",
-    "/api/sns/topics", FUNCTIONS, "/api/resources/cloudformation", "/api/resources/route53",
-}
+API_GROUPS = SERVICES | {"resources", "tags", "bulk", "explorer", "activity", "connection-details"}
+READS = {"GET", "HEAD"}
+
+if set(endpoint_store.list_all()) != {"default"} or endpoint_store.get_default_url() != ENDPOINT:
+    raise RuntimeError("StackPort requires the single configured LocalStack endpoint")
+
+# Also constrain Python connections made by the SDK, including redirects and
+# service-specific host overrides. The ClusterIP is stable for the Service lifetime.
+DESTINATION = (socket.gethostbyname(HOST), 4566)
+
+
+def check_destination(event, args):
+    if event == "socket.connect" and args[1] != DESTINATION:
+        raise PermissionError("Only the configured LocalStack service is reachable")
+
+
+sys.addaudithook(check_destination)
 
 
 def lab_records(body):
@@ -46,7 +56,7 @@ async def lab_response(request):
 
     body = None
     if request.method == "POST":
-        if (request.headers.get("origin") != "https://stackport.whitediver.keenetic.link"
+        if (request.headers.get("origin") != ORIGIN
                 or request.headers.get("x-lab-request") != "change"
                 or request.headers.get("content-type") != "application/json"):
             return JSONResponse({"detail": "Only same-origin changes are allowed"}, 403)
@@ -77,28 +87,23 @@ async def restrict(request, call_next):
         return JSONResponse({"detail": "Owner access required"}, status_code=403)
 
     path = request.scope["path"]
+    if request.method not in READS:
+        if (request.method not in {"POST", "PUT", "PATCH", "DELETE"}
+                or request.headers.get("origin") != ORIGIN
+                or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+            return JSONResponse({"detail": "Same-origin request required"}, 403)
+
     if path == "/api/lab/records":
         return await lab_response(request)
     if path == "/lab.js" and request.method == "GET":
         return FileResponse(Path(__file__).with_name("lab.js"), media_type="text/javascript")
-    objects = OBJECT_LIST.fullmatch(path)
-    allowed = path in PAGES or ASSET.fullmatch(path) or path in LISTS or objects or ZONE_DETAIL.fullmatch(path)
-    if request.method not in {"GET", "HEAD"} or not allowed:
-        return JSONResponse({"detail": "Only resource lists are enabled"}, status_code=403)
 
-    # Rebuild the query before FastAPI resolves dependencies. Never forward
-    # endpoint (StackPort accepts an arbitrary URL there), region or credentials.
-    query = {}
-    if objects:
-        query = {key: request.query_params[key] for key in ("prefix", "delimiter")
-                 if key in request.query_params}
-    request.scope["query_string"] = urlencode(query).encode()
-    response = await call_next(request)
-    if path == FUNCTIONS and response.status_code == 200:
-        # ListFunctions includes environment variables and other configuration.
-        payload = json.loads(b"".join([chunk async for chunk in response.body_iterator]))
-        return JSONResponse({"functions": [
-            {k: v for k, v in fn.items() if k in FUNCTION_FIELDS}
-            for fn in payload["functions"]
-        ]})
-    return response
+    if any(value != "default" for value in request.query_params.getlist("endpoint")):
+        return JSONResponse({"detail": "Only the default LocalStack endpoint is allowed"}, 403)
+
+    if request.method in READS and (path in PAGES or ASSET.fullmatch(path) or path in {
+            "/api/endpoints", "/api/health", "/api/stats", "/api/profiles"}):
+        return await call_next(request)
+    if path.startswith("/api/") and path.split("/", 3)[2] in API_GROUPS:
+        return await call_next(request)
+    return JSONResponse({"detail": "This route is disabled on the home instance"}, 403)

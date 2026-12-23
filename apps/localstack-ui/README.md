@@ -12,10 +12,11 @@ The ingress sends anonymous visitors to the shared
 [Google login](../../mcp/oauth2-proxy/README.md). The nginx container checks
 the session again with oauth2-proxy on every request except the static
 health probe. This also protects the ClusterIP. Only nginx listens on the
-pod network. It drops incoming headers and bodies on stock routes, passes
-only the verified email and a fixed Host to StackPort on loopback, and
-prevents browser caching. The lab handler also receives the request body
-and the three headers needed to check same-origin JSON submissions.
+pod network. It strips caller-supplied identity, credentials and cookies
+before passing the verified email and a fixed Host to StackPort on loopback.
+Writes require the exact StackPort HTTPS origin. Cross-site submissions
+are rejected. API requests retain the content type and body, including
+multipart uploads. nginx disables browser caching.
 The owner in `manifests/policy.py` must also be on the shared Google allow-list.
 Other Homepage users can see the tile and its status but get HTTP 403 here.
 
@@ -26,10 +27,23 @@ the AWS API through port 4566 and the NodePorts.
 
 ## Scope
 
-StackPort uses the local `test` account in `us-east-1`, with writes and Learn
-disabled. The read-only filesystem keeps endpoint configuration ephemeral.
-The startup warning about saving `endpoints.json` is expected. StackPort uses
-the endpoint supplied by the deployment in memory.
+StackPort enables writes for the owner against the local `test` account
+in `us-east-1`. Learn stays disabled. Endpoint configuration is read-only.
+The startup warning about saving `endpoints.json` is expected. The process
+requires a single default endpoint at the LocalStack Kubernetes service.
+The policy rejects other endpoint names, URLs and endpoint management
+including connection tests, credential changes and emulator reset. Python
+socket connections are restricted to the resolved ClusterIP on port 4566.
+Restart StackPort if the Service is recreated with a different IP.
+
+The owner can use native controls and API Explorer, including destructive
+operations and access to test data. API Explorer calls LocalStack directly
+and can bypass the DNS form's limits. The DNS publisher independently
+validates records. The connection guard applies to StackPort, not services
+emulated inside LocalStack. Treat any callbacks configured there separately.
+S3 uploads are limited to 16 MiB per file. The proxies allow 17 MiB for
+multipart overhead. Separate ephemeral directories hold buffered request
+bodies and upload scratch files. The application root remains read-only.
 
 Kubernetes probes use HTTP through nginx to the StackPort event loop.
 The exact GET /healthz check returns a fixed response without calling
@@ -37,16 +51,9 @@ Google, the upstream routes or LocalStack. Spawning a Python process per
 probe previously caused timeouts and a restart under node CPU pressure.
 Allow up to five minutes for a cold start on ARM.
 
-The FastAPI middleware allows the dashboard, static assets and specific
-list routes for S3, SQS, DynamoDB, SNS, Lambda, CloudFormation and Route 53. It
-discards client endpoint overrides and keeps only S3 folder navigation
-parameters. The owner can see metadata including names, tags and object
-keys. Lambda list responses are filtered because ListFunctions can include
-environment variables.
-
-Some upstream controls remain visible. Requests for object bodies, queue
-messages, table items, stack details, function code, secrets, API Explorer,
-Try It and endpoint changes are blocked. WebSockets are disabled so the UI
+The dashboard shows S3, SQS, DynamoDB, SNS, Lambda, CloudFormation and
+Route 53. Try It requests to function and API URLs remain disabled.
+WebSockets are disabled so the UI
 falls back to polling. StackPort probes one service at a time and caches
 statistics for 30 seconds. On a cold emulator the first request can take
 over a minute. Keep the UI and Homepage on the two larger nodes to avoid
@@ -55,7 +62,7 @@ crowding LocalStack on a small worker.
 ## Home DNS lab
 
 Open [Route 53](https://stackport.whitediver.keenetic.link/resources/route53).
-The upstream interface lists zones and stays in read-only mode. nginx adds
+The upstream interface lists zones. nginx adds
 the local `lab.js` module to the HTML shell. The editor appears on this
 one page. Its sole write endpoint accepts POST /api/lab/records with an
 exact origin, custom header and JSON. It cannot select an AWS endpoint,
