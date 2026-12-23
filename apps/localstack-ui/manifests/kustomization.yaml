@@ -7,5 +7,4 @@ configMapGenerator:
   - name: localstack-ui
     files:
       - nginx.conf
-      - collect.py
-      - page.html
+      - policy.py

@@ -158,8 +158,8 @@ spec:
                     href: https://dev.whitediver.keenetic.link/prometheus
                 - LocalStack:
                     icon: https://github.com/localstack.png
-                    description: AWS resources · Read only
-                    href: https://homepage.whitediver.keenetic.link/localstack
+                    description: StackPort · Read only
+                    href: https://stackport.whitediver.keenetic.link/
                     siteMonitor: http://localstack.localstack.svc.cluster.local:4566/_localstack/health
 
           widgets:

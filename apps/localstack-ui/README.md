@@ -1,45 +1,57 @@
-# LocalStack dashboard
+# StackPort for LocalStack
 
-The Homepage **System → LocalStack** tile opens
-[the resource dashboard](https://homepage.whitediver.keenetic.link/localstack).
-This separate Application shares the emulator's namespace. Deploying it
-does not restart [LocalStack](../localstack/README.md) or reset its data.
-Both Applications can create the namespace on a fresh cluster. The dashboard
-and Homepage run on the two larger nodes to avoid crowding the small workers
-when LocalStack is already running there.
+Homepage → System → LocalStack opens [StackPort](https://stackport.whitediver.keenetic.link/).
+The [upstream UI](https://github.com/DaviReisVieira/stackport/releases/tag/v0.4.16)
+uses root-relative routes for assets, API calls and navigation. A separate
+host replaces the old Homepage path `/localstack`. The Keenetic operator
+publishes this Ingress and the router terminates TLS.
 
 ## Access
 
-The exact path `/localstack` uses the existing [Google login](../../mcp/oauth2-proxy/README.md).
-TLS terminates at the home router. The ingress sends anonymous visitors
-to sign in. The web container also checks the session with oauth2-proxy
-on every page request, including direct ClusterIP requests. It forwards
-only the cookie and fixed proxy headers. The email from the auth response
-must match the owner's entry in `manifests/nginx.conf`. Other Homepage
-users can see the tile and its availability indicator but get HTTP 403
-on the dashboard. Keep the owner entry aligned with the Google account
-when changing the shared allow-list.
+The ingress sends anonymous visitors to the shared
+[Google login](../../mcp/oauth2-proxy/README.md). The nginx container checks
+the session again with oauth2-proxy on every request except the static
+health probe. This also protects the ClusterIP. Only nginx listens on the
+pod network. It drops incoming headers and bodies, passes only the verified
+email and a fixed Host to StackPort on loopback, and prevents browser caching.
+The owner in `manifests/policy.py` must also be on the shared Google allow-list.
+Other Homepage users can see the tile and its status but get HTTP 403 here.
 
-The page contains no scripts, external assets or AWS credentials. nginx
-serves a read-only file with private, no-store caching. There is no route
-from the browser to the collector or AWS API. Existing direct LAN clients
-still have their original access to port 4566 and the NodePorts outside
-this login boundary.
+The [emulator](../localstack/README.md) has its own Argo CD Application.
+Deploying StackPort leaves its in-memory state intact. Google login covers
+the UI only. Existing LAN and cluster clients still have direct access to
+the AWS API through port 4566 and the NodePorts.
 
-## Snapshot
+## Scope
 
-The collector uses the Python SDK bundled with the pinned LocalStack
-image, without starting another emulator. It calls the internal service
-with the local `test` identity in `us-east-1`. Only already-running services
-are queried to avoid starting idle emulators on the small cluster nodes.
-The page shows service states and up to 100 names per resource type.
-Object bodies, queue messages, table rows, stack parameters and function
-configuration are excluded from the page.
+StackPort uses the local `test` account in `us-east-1`, with writes and Learn
+disabled. The read-only filesystem keeps endpoint configuration ephemeral.
+The startup warning about saving `endpoints.json` is expected. StackPort uses
+the endpoint supplied by the deployment in memory.
 
-The collector replaces the snapshot atomically and waits 60 seconds
-between runs. Reload to see the latest snapshot and check its Moscow
-timestamp. A dash means an inactive service or an unavailable result,
-while zero indicates a successful empty list. The collector checks the
-snapshot age once a minute and restarts after two consecutive checks
-with a missing file or a snapshot older than four minutes. Kustomize changes the
-ConfigMap name on edits to roll out the new code and nginx configuration.
+The FastAPI middleware allows the dashboard, static assets and specific
+list routes for S3, SQS, DynamoDB, SNS, Lambda and CloudFormation. It
+discards client endpoint overrides and keeps only S3 folder navigation
+parameters. The owner can see metadata including names, tags and object
+keys. Lambda list responses are filtered because ListFunctions can include
+environment variables.
+
+Some upstream controls remain visible. Requests for object bodies, queue
+messages, table items, stack details, function code, secrets, API Explorer,
+Try It and endpoint changes are blocked. WebSockets are disabled so the UI
+falls back to polling. StackPort probes one service at a time and caches
+statistics for 30 seconds. On a cold emulator the first request can take
+over a minute. Keep the UI and Homepage on the two larger nodes to avoid
+crowding LocalStack on a small worker.
+
+## Upgrades
+
+Pin the multi-architecture image digest. Recheck the upstream API response
+fields, frontend paths and theme script hash in the CSP on each upgrade.
+Kustomize rolls the deployment on configuration changes. Run the policy
+tests against the mounted config in a preview pod with the same image
+before switching traffic. From the repository root in PowerShell run
+
+```powershell
+Get-Content -Raw apps/localstack-ui/test_policy.py | kubectl -n localstack exec -i stackport-preview -c stackport -- python -
+```

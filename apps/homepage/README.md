@@ -115,7 +115,7 @@ InfluxDB database `homepage` (RP `one_year`, 365d), n8n workflow
 
 ## LocalStack status
 
-The System tile opens the [owner-only resource dashboard](../localstack-ui/README.md).
+The System tile opens [StackPort](../localstack-ui/README.md) with owner-only Google access.
 The shared availability indicator still checks LocalStack health through
 Kubernetes DNS. The AWS endpoint has no public ingress.
 
