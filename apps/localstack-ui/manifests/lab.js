@@ -150,14 +150,15 @@ form.onsubmit = event => {
 }
 
 function mount() {
-  const main = document.querySelector('main, [role="main"]')
-  if (location.pathname !== '/resources/route53' || !main) {
+  // Cloudscape uses main as the grid for navigation, gutters and content.
+  const content = document.querySelector('main h1')?.closest('main > div')
+  if (location.pathname !== '/resources/route53' || !content) {
     host.remove()
     return
   }
   host.classList.toggle('dark', document.documentElement.classList.contains('dark'))
-  if (!main.contains(host)) {
-    main.prepend(host)
+  if (!content.contains(host)) {
+    content.prepend(host)
     refresh()
   }
 }
