@@ -30,9 +30,8 @@ must match `settings.layout` so the column layout applies. Keep tiles plain;
 widgets that need an API key/token are provisioned out-of-band via the
 `homepage-secrets` Secret (below) — add them per service as the secrets land.
 
-`Multimedia` currently lists PiGallery2 (`photos.whitediver…`, the app
-actually deployed on that host) and Calibre-Web; jellyfin + photoprism are
-held back via `media/bootstrap.yaml` and not deployed.
+`Multimedia` lists PiGallery2 and Calibre-Web. Jellyfin and PhotoPrism are
+held back via `media/bootstrap.yaml`.
 
 Use the `homepage-clicks` dashboard to compare recent usage with the
 previous month before reordering groups or tiles. The layout is shared
@@ -112,6 +111,19 @@ Related objects, provisioned imperatively and **not** in this repo:
 InfluxDB database `homepage` (RP `one_year`, 365d), n8n workflow
 `Homepage Click Tracker` (`24HSyffBxzdQ9C8S`), Grafana datasource
 `influxdb-homepage`, dashboard `homepage-clicks`.
+
+## Service response times
+
+Each in-cluster tile uses `siteMonitor` to measure HTTP response time in
+milliseconds from the Homepage pod to the Kubernetes Service. Keep the public
+`href` for navigation. Probing it could measure the Google sign-in redirect.
+Home Assistant runs outside the cluster and has no monitor here.
+
+Use a lightweight endpoint that needs no credentials. Calibre-Web uses
+`/login` and OctoPrint uses `/robots.txt` to avoid redirects. The Obsidian
+tile checks the shared Ignis router, which cannot select a user's vault
+without a session. [PiGallery2](../../media/pigallery2/README.md) will show
+as unavailable while its Deployment is scaled to zero.
 
 ## LocalStack status
 

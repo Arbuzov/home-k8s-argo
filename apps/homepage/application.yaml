@@ -41,7 +41,7 @@ spec:
                 name: homepage-bookmarks
                 key: HOMEPAGE_VAR_WORK_GRAFANA_URL
         image:
-          tag: v2.10.0
+          tag: v2.11.0
         affinity:
           nodeAffinity:
             requiredDuringSchedulingIgnoredDuringExecution:
@@ -106,27 +106,33 @@ spec:
                     icon: pigallery2.png
                     description: Photo gallery
                     href: https://photos.whitediver.keenetic.link
+                    siteMonitor: http://pigallery2.pigallery2.svc.cluster.local/
                 - Calibre-Web:
                     icon: calibre-web.png
                     description: E-book library
                     href: https://books.whitediver.keenetic.link
+                    siteMonitor: http://opds-shelf-calibreweb.opds-shelf.svc.cluster.local:8083/login
             - Home:
                 - LiteLLM:
                     icon: sh-litellm.svg
                     description: LLM proxy
                     href: https://litellm.whitediver.keenetic.link/ui
+                    siteMonitor: http://litellm.litellm.svc.cluster.local:4000/health/liveliness
                 - Vikunja:
                     icon: vikunja.png
                     description: Tasks
                     href: https://tasks.whitediver.keenetic.link/
+                    siteMonitor: http://vikunja.vikunja.svc.cluster.local:3456/api/v1/info
                 - n8n:
                     icon: n8n.png
                     description: Workflow automation
                     href: https://n8n.whitediver.keenetic.link/
+                    siteMonitor: http://n8n.n8n.svc.cluster.local/healthz/readiness
                 - Obsidian:
                     icon: obsidian.png
                     description: Obsidian notes
                     href: https://notes.whitediver.keenetic.link/
+                    siteMonitor: http://ignis-router.mcp.svc.cluster.local:8000/healthz
                 - Home assistant:
                     icon: home-assistant.png
                     description: Smart home
@@ -135,11 +141,13 @@ spec:
                     icon: octoprint.png
                     description: 3D printer control
                     href: https://dev.whitediver.keenetic.link/octoprint/
+                    siteMonitor: http://octoprint.octoprint.svc.cluster.local:5000/robots.txt
             - System:
                 - Argo CD:
                     icon: https://argo-cd.readthedocs.io/en/stable/assets/logo.png
                     description: Declarative GitOps for Kubernetes
                     href: https://dev.whitediver.keenetic.link/argo-cd/
+                    siteMonitor: http://argo-cd-argocd-server.argo-cd.svc.cluster.local/healthz
                     widget:
                       type: argocd
                       url: https://dev.whitediver.keenetic.link/argo-cd/
@@ -148,14 +156,17 @@ spec:
                     icon: grafana.png
                     description: Dashboards
                     href: https://dev.whitediver.keenetic.link/grafana/
+                    siteMonitor: http://grafana.grafana.svc.cluster.local/api/health
                 - Headlamp:
                     icon: kubernetes.png
                     description: Kubernetes cluster overview
                     href: https://dev.whitediver.keenetic.link/headlamp/
+                    siteMonitor: http://headlamp.headlamp.svc.cluster.local/healthz
                 - Prometheus:
                     icon: prometheus.png
                     description: Metrics
                     href: https://dev.whitediver.keenetic.link/prometheus
+                    siteMonitor: http://prometheus-server.prometheus.svc.cluster.local/prometheus/-/ready
                 - LocalStack:
                     icon: https://github.com/localstack.png
                     description: StackPort · Route 53 Lab
