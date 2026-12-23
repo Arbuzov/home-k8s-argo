@@ -16,6 +16,11 @@ spec:
         image:
           repository: localstack/localstack
           tag: "4.14.0"
+        updateStrategy:
+          type: RollingUpdate
+          rollingUpdate:
+            maxSurge: 0
+            maxUnavailable: 1
         affinity:
           nodeAffinity:
             requiredDuringSchedulingIgnoredDuringExecution:

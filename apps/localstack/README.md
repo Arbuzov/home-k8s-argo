@@ -54,6 +54,13 @@ Left at chart defaults: `service.type: NodePort` (edge service on node port
 LocalStack), and `persistence.enabled: false` — state resets on pod restart,
 which is normal for a throwaway test double.
 
+Keep a single replica. With zero surge and one allowed unavailable pod,
+the old replica is scaled down before the replacement can serve traffic.
+This avoids routing clients to two independent stores during a rollout.
+Expect downtime while the replacement starts. Before a
+planned rollout check the active services for resources and let any tests
+using the emulator finish.
+
 ## `extraDeploy`: a second Service for the cluster's external IP
 
 `192.168.99.44` (`kube-master`'s own `wlan0` address — see
