@@ -61,6 +61,11 @@ one page. Its sole write endpoint accepts POST /api/lab/records with an
 exact origin, custom header and JSON. It cannot select an AWS endpoint,
 account or zone. Only the owner can use it.
 
+The editor checks the previous record before writing and serializes changes
+within one process. This check is best effort. Avoid concurrent writers
+during a rollout or via the direct LAN API. LocalStack 4.14.0 accepted a
+DELETE with stale values in a DELETE + CREATE batch during testing.
+
 Use a relative name such as `api` for `api.lab.home.arpa`. The editor
 supports A addresses in 192.168.99.0/24, AAAA in fc00::/7, CNAME within
 the zone and simple TXT strings. TTL is 10 to 3600 seconds. To change

@@ -106,6 +106,33 @@ class RecordTest(unittest.TestCase):
             with self.subTest(delta=delta), self.assertRaises(ValueError):
                 lab.validate(dict(self.example, **delta))
 
+    def test_retry_bootstrap(self):
+        api = Mock()
+        zone = dict(Name=lab.ZONE, CallerReference=lab.REFERENCE, Id="lab",
+                    Config={"Comment": lab.PENDING})
+        api.get_paginator.return_value.paginate.return_value = [{"HostedZones": [zone]}]
+        with patch.object(lab, "records", return_value=[]):
+            self.assertEqual(lab.zone_id(api, bootstrap=True), "lab")
+            api.change_resource_record_sets.assert_called_once()
+            api.update_hosted_zone_comment.assert_called_once()
+            zone["Config"]["Comment"] = "StackPort home lab"
+            lab.zone_id(api, bootstrap=True)
+            api.change_resource_record_sets.assert_called_once()
+
+    def test_cname(self):
+        alias = dict(self.example, name="other", type="CNAME", values=["DEMO.Lab.Home.Arpa"])
+        rr = lab.validate(alias)
+        rr["Name"] = rr["Name"].upper()
+        rr["ResourceRecords"][0]["Value"] = rr["ResourceRecords"][0]["Value"].upper()
+        normalized = lab.public(rr)
+        self.assertEqual(normalized["values"], ["demo.lab.home.arpa."])
+        api = Mock()
+        with patch.object(lab, "records", return_value=[normalized]):
+            with self.assertRaisesRegex(ValueError, "loop"):
+                lab.modify(api, "lab", dict(action="CREATE", previous=None,
+                           record=dict(alias, name="demo", values=["other"])))
+            api.change_resource_record_sets.assert_not_called()
+
     def test_stale_or_cross_zone_changes(self):
         api = Mock()
         with patch.object(lab, "records", return_value=[self.example]):

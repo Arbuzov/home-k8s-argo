@@ -11,6 +11,8 @@ SERVER = "192.168.99.44"
 NETWORK = ipaddress.ip_network("192.168.99.0/24")
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 TYPES = {"A", "AAAA", "CNAME", "TXT"}
+REFERENCE = "stackport-home-lab-v1"
+PENDING = "stackport-seed-pending"
 
 
 def client():
@@ -25,13 +27,19 @@ def zone_id(api, *, bootstrap=False):
     zones = [z for page in api.get_paginator("list_hosted_zones").paginate()
              for z in page["HostedZones"] if z["Name"].lower() == ZONE]
     if not zones and bootstrap:
-        zone = api.create_hosted_zone(Name=ZONE, CallerReference="stackport-home-lab-v1")["HostedZone"]
-        seed = validate(dict(name="demo", type="A", ttl=30, values=[SERVER]))
-        apply_change(api, zone["Id"], "CREATE", seed)
-        return zone["Id"]
+        zones.append(api.create_hosted_zone(
+            Name=ZONE, CallerReference=REFERENCE, HostedZoneConfig={"Comment": PENDING}
+        )["HostedZone"])
     if len(zones) != 1:
         raise RuntimeError("Expected exactly one lab zone")
-    return zones[0]["Id"]
+    zone = zones[0]
+    if (bootstrap and zone.get("CallerReference") == REFERENCE
+            and zone.get("Config", {}).get("Comment") == PENDING):
+        if not any(r["name"] == "demo" for r in records(api, zone["Id"])):
+            seed = validate(dict(name="demo", type="A", ttl=30, values=[SERVER]))
+            apply_change(api, zone["Id"], "CREATE", seed)
+        api.update_hosted_zone_comment(Id=zone["Id"], Comment="StackPort home lab")
+    return zone["Id"]
 
 
 def label(name):
@@ -67,7 +75,9 @@ def validate(item):
                 raise ValueError("Use a private IPv6 address in fc00::/7")
             value = str(addr)
         elif kind == "CNAME":
-            target = label(value.lower().removesuffix("." + ZONE))
+            target = value.lower()
+            suffix = "." + (ZONE if target.endswith(".") else ZONE.rstrip("."))
+            target = label(target.removesuffix(suffix))
             if len(values) != 1 or target == name:
                 raise ValueError("Use one other name in the lab")
             value = target + "." + ZONE
@@ -84,9 +94,13 @@ def validate(item):
 
 def public(rr):
     suffix = "." + ZONE
+    rr = {**rr, "Name": rr["Name"].lower()}
     if (set(rr) != {"Name", "Type", "TTL", "ResourceRecords"} or not rr["Name"].endswith(suffix)):
         raise ValueError("Unsupported record")
     values = [r["Value"] for r in rr["ResourceRecords"]]
+    if rr["Type"] == "CNAME":
+        values = [v.lower() for v in values]
+        rr["ResourceRecords"] = [{**r, "Value": v} for r, v in zip(rr["ResourceRecords"], values)]
     if rr["Type"] == "TXT":
         values = [v[1:-1] for v in values]
     item = dict(name=rr["Name"][:-len(suffix)], type=rr["Type"], ttl=rr["TTL"], values=values)
@@ -114,6 +128,20 @@ def apply_change(api, zid, action, rr):
     })
 
 
+def alias_loop(name, target, aliases):
+    seen = {name}
+    while target in aliases:
+        if target in seen:
+            return True
+        seen.add(target)
+        target = aliases[target]
+    return target in seen
+
+
+def aliases_for(items):
+    return {r["name"] + "." + ZONE: r["values"][0] for r in items if r["type"] == "CNAME"}
+
+
 def modify(api, zid, body):
     if not isinstance(body, dict) or set(body) != {"action", "record", "previous"}:
         raise ValueError("Invalid change")
@@ -121,7 +149,8 @@ def modify(api, zid, body):
     if action not in ("CREATE", "UPDATE", "DELETE"):
         raise ValueError("Unknown action")
     rr = validate(body["record"])
-    current = [r for r in records(api, zid) if r["name"] == body["record"]["name"].lower()]
+    items = list(records(api, zid))
+    current = [r for r in items if r["name"] == body["record"]["name"].lower()]
     same = next((r for r in current if r["type"] == rr["Type"]), None)
     if action == "CREATE":
         if same or body["previous"] is not None:
@@ -132,4 +161,6 @@ def modify(api, zid, body):
         rr = validate(same)
     elif any(r["type"] != rr["Type"] and "CNAME" in (r["type"], rr["Type"]) for r in current):
         raise ValueError("A CNAME must be the only record for its name")
+    elif rr["Type"] == "CNAME" and alias_loop(rr["Name"], rr["ResourceRecords"][0]["Value"], aliases_for(items)):
+        raise ValueError("CNAME loop in the lab zone")
     apply_change(api, zid, "UPSERT" if action == "UPDATE" else action, rr)

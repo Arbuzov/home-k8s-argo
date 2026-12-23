@@ -4,7 +4,7 @@ import sys
 import time
 from pathlib import Path
 
-from lab import ZONE, SERVER, client, records, validate, zone_id
+from lab import ZONE, SERVER, alias_loop, aliases_for, client, records, validate, zone_id
 
 FILE = Path("/zone/lab.db")
 
@@ -15,8 +15,11 @@ def snapshot(items, serial):
         f"{ZONE} 30 IN NS ns.{ZONE}",
         f"ns.{ZONE} 30 IN A {SERVER}",
     ]
+    aliases = aliases_for(items)
     for item in items:
         rr = validate(item)
+        if rr["Type"] == "CNAME" and alias_loop(rr["Name"], aliases[rr["Name"]], aliases):
+            continue
         for value in rr["ResourceRecords"]:
             lines.append(f"{rr['Name']} {rr['TTL']} IN {rr['Type']} {value['Value']}")
     return "\n".join(lines) + "\n"
@@ -24,7 +27,11 @@ def snapshot(items, serial):
 
 def publish(items):
     tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(snapshot(items, int(time.time())), encoding="ascii")
+    serial = int(time.time())
+    if FILE.exists():
+        with FILE.open(encoding="ascii") as old:
+            serial = max(serial, int(old.readline().split()[6]) + 1)
+    tmp.write_text(snapshot(items, serial), encoding="ascii")
     tmp.replace(FILE)
 
 
