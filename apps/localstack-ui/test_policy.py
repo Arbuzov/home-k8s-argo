@@ -1,10 +1,13 @@
 """Run inside the StackPort container. No AWS calls or credentials required."""
 
+import asyncio
 import json
 import sys
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from backend.config import STACKPORT_CACHE_TTL, STACKPORT_PROBE_WORKERS
+from backend.routes.stats import SERVICE_REGISTRY
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
 
@@ -38,6 +41,36 @@ class PolicyTest(unittest.IsolatedAsyncioTestCase):
         for path, email in [("/stackport-logo.svg", ""), ("/other.svg", policy.OWNER)]:
             self.assertEqual((await self.call(path, email=email)).status_code, 403)
             self.backend.assert_not_called()
+
+    async def test_catalog(self):
+        self.assertEqual(len(policy.SERVICES), 23)
+        self.assertTrue(policy.SERVICES <= SERVICE_REGISTRY.keys())
+        self.assertEqual([entry[0] for entry in SERVICE_REGISTRY["apigateway"]], ["rest_apis"])
+        self.assertEqual(STACKPORT_PROBE_WORKERS, 1)
+        self.assertEqual(STACKPORT_CACHE_TTL, 30)
+        for service in policy.SERVICES:
+            for path in (f"/resources/{service}", f"/api/resources/{service}"):
+                await self.call(path)
+                self.backend.assert_awaited_once()
+        for group in ("iam", "logs", "secretsmanager", "ec2", "kms", "stepfunctions", "monitoring"):
+            await self.call(f"/api/{group}/")
+            self.backend.assert_awaited_once()
+        self.assertEqual((await self.call("/resources/rds")).status_code, 403)
+
+    async def test_stats_requests_do_not_overlap(self):
+        active = 0
+
+        async def collect(request):
+            nonlocal active
+            active += 1
+            await asyncio.sleep(0)
+            self.assertEqual(active, 1)
+            active -= 1
+
+        req = Mock(method="GET", scope={"path": "/api/stats"},
+                   headers={"x-auth-request-email": policy.OWNER})
+        req.query_params.getlist.return_value = ["default"]
+        await asyncio.gather(policy.restrict(req, collect), policy.restrict(req, collect))
 
     async def test_lab_boundaries(self):
         for path in ["/resources/route53", "/api/resources/route53"]:

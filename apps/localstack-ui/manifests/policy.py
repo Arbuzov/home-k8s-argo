@@ -1,5 +1,6 @@
 """Constrain the upstream StackPort API behind the pod's authenticating proxy."""
 
+import asyncio
 import re
 import socket
 import sys
@@ -10,8 +11,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 import lab
-from backend.config import endpoint_store
+from backend.config import STACKPORT_SERVICES, endpoint_store
 from backend.main import app
+from backend.routes.stats import SERVICE_REGISTRY
+
+# Both the dashboard and resource browser use this registry. LocalStack
+# Community answers REST API queries but stalls on API Gateway v2 GetApis.
+SERVICE_REGISTRY["apigateway"] = [
+    entry for entry in SERVICE_REGISTRY["apigateway"] if entry[1] != "apigatewayv2"
+]
 
 OWNER = "info@whitediver.com"
 ORIGIN = "https://stackport.whitediver.keenetic.link"
@@ -19,10 +27,11 @@ HOST = "localstack.localstack.svc.cluster.local"
 ENDPOINT = f"http://{HOST}:4566"
 PAGES = {"/", "/resources", "/settings", "/about", "/favicon.svg", "/stackport-logo.svg",
          "/activity", "/explorer"}
-SERVICES = {"s3", "sqs", "dynamodb", "sns", "lambda", "cloudformation", "route53"}
+SERVICES = {name.strip() for name in STACKPORT_SERVICES.split(",") if name.strip()}
 PAGES.update(f"/resources/{service}" for service in SERVICES)
 ASSET = re.compile(r"/(?:assets/[A-Za-z0-9_.-]+|aws-icons/[A-Za-z0-9_-]+\.svg)")
 LAB_LOCK = threading.Lock()
+STATS_LOCK = asyncio.Lock()
 API_GROUPS = SERVICES | {"resources", "tags", "bulk", "explorer", "activity", "connection-details"}
 READS = {"GET", "HEAD"}
 
@@ -101,8 +110,12 @@ async def restrict(request, call_next):
     if any(value != "default" for value in request.query_params.getlist("endpoint")):
         return JSONResponse({"detail": "Only the default LocalStack endpoint is allowed"}, 403)
 
+    if path == "/api/stats" and request.method == "GET":
+        # Serialize cache misses across the shell, dashboard and other open tabs.
+        async with STATS_LOCK:
+            return await call_next(request)
     if request.method in READS and (path in PAGES or ASSET.fullmatch(path) or path in {
-            "/api/endpoints", "/api/health", "/api/stats", "/api/profiles"}):
+            "/api/endpoints", "/api/health", "/api/profiles"}):
         return await call_next(request)
     if path.startswith("/api/") and path.split("/", 3)[2] in API_GROUPS:
         return await call_next(request)

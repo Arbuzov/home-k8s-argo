@@ -51,13 +51,29 @@ Google, the upstream routes or LocalStack. Spawning a Python process per
 probe previously caused timeouts and a restart under node CPU pressure.
 Allow up to five minutes for a cold start on ARM.
 
-The dashboard shows S3, SQS, DynamoDB, SNS, Lambda, CloudFormation and
-Route 53. Try It requests to function and API URLs remain disabled.
-WebSockets are disabled so the UI
-falls back to polling. StackPort probes one service at a time and caches
-statistics for 30 seconds. On a cold emulator the first request can take
-over a minute. Keep the UI and Homepage on the two larger nodes to avoid
-crowding LocalStack on a small worker.
+## Service catalog
+
+The dashboard, page routes and service API groups use the same
+`STACKPORT_SERVICES` list. The 23 entries cover S3, SQS, DynamoDB, SNS,
+Lambda, CloudFormation, Route 53, IAM, CloudWatch Logs, Systems Manager,
+Secrets Manager, Kinesis, EventBridge, EC2, KMS, Step Functions, CloudWatch,
+SES, ACM, API Gateway, Firehose, EventBridge Scheduler and OpenSearch.
+StackPort calls CloudWatch `monitoring` and OpenSearch `es`. Try It requests
+to function and API URLs remain disabled.
+
+StackPort 0.4.16 combines REST and v2 APIs in its API Gateway registry.
+On LocalStack Community 4.14.0 GetRestApis answered successfully, but
+GetApis failed after about a minute. Exclude the v2 entry from both
+statistics and the resource table. Recheck it when upgrading either image.
+API Explorer remains available for manual calls.
+
+WebSockets are disabled. One worker probes services sequentially and
+StackPort caches dashboard statistics for 30 seconds. The single process
+serializes GET /api/stats requests so multiple tabs share one cache fill.
+The generic resource tables have their own upstream five-second cache.
+On a cold emulator the first request can take over a minute. Keep the UI
+and Homepage on the two larger nodes to avoid crowding LocalStack on a
+small worker.
 
 ## Home DNS lab
 
