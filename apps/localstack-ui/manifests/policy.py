@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from backend.main import app
 
 OWNER = "info@whitediver.com"
-PAGES = {"/", "/resources", "/settings", "/about", "/favicon.svg"}
+PAGES = {"/", "/resources", "/settings", "/about", "/favicon.svg", "/stackport-logo.svg"}
 SERVICES = {"s3", "sqs", "dynamodb", "sns", "lambda", "cloudformation"}
 PAGES.update(f"/resources/{service}" for service in SERVICES)
 ASSET = re.compile(r"/(?:assets/[A-Za-z0-9_.-]+|aws-icons/[A-Za-z0-9_-]+\.svg)")

@@ -16,10 +16,18 @@ spec:
         image:
           repository: localstack/localstack
           tag: "4.14.0"
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: kubernetes.io/hostname
+                      operator: In
+                      values: [kube-master, kube-worker-3]
         resources:
           requests:
             cpu: 250m
-            memory: 256Mi
+            memory: 512Mi
         livenessProbe:
           initialDelaySeconds: 60
           periodSeconds: 15

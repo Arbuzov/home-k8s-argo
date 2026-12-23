@@ -22,8 +22,13 @@ reference from the `localstack` Secret for releases that require it.
 
 ## `resources.requests` and long probe tolerances
 
-Both workers are Raspberry Pi-class arm64 nodes with ~830Mi allocatable RAM
-total, shared across every pod on the node. On first deploy, LocalStack was
+Keep LocalStack on the two larger nodes, kube-master and kube-worker-3.
+When StackPort polled six services on a small worker shared with Grafana,
+LocalStack used about 350 MiB. The node went NotReady and StackPort returned
+HTTP 502 on S3 and Lambda lists while it could not connect to the emulator.
+Reserve 512 MiB for the warmed process and allow room for growth.
+
+The smaller workers have about 830 MiB allocatable RAM each. On first deploy, LocalStack was
 stuck in `CrashLoopBackOff`: the chart's default liveness/readiness probes
 (10s initial delay, 5 failures × 10s ≈ 60s tolerance) killed the container
 mid-boot every time — a single internal init step
@@ -32,10 +37,8 @@ attempt (~120s tolerance) still wasn't enough under node contention.
 
 Fixed with two changes together:
 
-- `resources.requests: {cpu: 250m, memory: 256Mi}` — moves the pod off
-  `BestEffort` QoS so it isn't starved of CPU/memory by everything else
-  scheduled on the same Pi. No `limits` set, so a slow cold boot isn't at
-  risk of being OOM-killed while initializing.
+- Request 250m CPU to give the pod a share of CPU under contention. Leave
+  memory uncapped to allow for temporary peaks during initialization.
 - `livenessProbe`/`readinessProbe` relaxed to a ~10 minute tolerance
   (`initialDelaySeconds: 60`, `periodSeconds: 15`, `failureThreshold: 36`) —
   generous headroom instead of guessing the exact boot time.
