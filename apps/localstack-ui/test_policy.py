@@ -14,9 +14,11 @@ import lab
 
 
 class PolicyTest(unittest.IsolatedAsyncioTestCase):
-    async def call(self, path, method="GET", email=policy.OWNER, query=b""):
+    async def call(self, path, method="GET", email=policy.OWNER, query=b"", origin=None):
         self.scope = dict(type="http", path=path, method=method, query_string=query,
                           headers=[(b"x-auth-request-email", email.encode())])
+        if origin:
+            self.scope["headers"].append((b"origin", origin.encode()))
         self.backend = AsyncMock(return_value=StreamingResponse(iter([
             b'{"functions":[{"FunctionName":"demo","Environment":{"Variables":{}},',
             b'"UnknownField":"private"}]}',
@@ -65,28 +67,44 @@ class PolicyTest(unittest.IsolatedAsyncioTestCase):
         for args in [
             ("/", "GET", ""), ("/api/stats", "GET", "other@example.com"),
             ("/healthz/", "GET", ""), ("/healthz", "POST", ""),
-            ("/api/endpoints", "POST"), ("/api/s3/buckets", "DELETE"),
-            ("/api/lambda/functions/demo/invoke", "POST"), ("/api/try-it", "POST"),
-            ("/api/s3/buckets/demo/objects/file",), ("/api/sqs/queues/demo/messages",),
-            ("/api/secretsmanager/secrets",), ("/api/dynamodb/tables/demo/items",),
-            ("/api/resources/cloudformation/stacks/demo",), ("/ws",),
+            ("/api/sqs/queues", "POST", ""), ("/api/s3/buckets", "DELETE", "other"),
+            ("/api/endpoints", "POST"), ("/api/endpoints/default", "PUT"),
+            ("/api/endpoints/default", "DELETE"), ("/api/endpoints/test-connection", "POST"),
+            ("/api/endpoints/default/reset", "POST"), ("/api/try-it", "POST"), ("/ws",),
         ]:
             with self.subTest(args=args):
-                self.assertEqual((await self.call(*args)).status_code, 403)
+                self.assertEqual((await self.call(*args, origin=policy.ORIGIN)).status_code, 403)
                 self.backend.assert_not_called()
 
+    async def test_owner_writes(self):
+        for path, method in [
+            ("/api/sqs/queues", "POST"), ("/api/s3/buckets/test/objects/key", "DELETE"),
+            ("/api/dynamodb/tables/test/items", "PUT"), ("/api/lambda/functions/demo/invoke", "POST"),
+            ("/api/sns/topics", "POST"), ("/api/explorer/services/s3/operations/CreateBucket/run", "POST"),
+        ]:
+            for origin in [None, "null", "https://other.example"]:
+                self.assertEqual((await self.call(path, method, origin=origin)).status_code, 403)
+                self.backend.assert_not_called()
+            await self.call(path, method, origin=policy.ORIGIN, query=b"endpoint=default")
+            self.backend.assert_awaited_once()
+
     async def test_fixed_endpoint(self):
-        query = b"endpoint=other&prefix=folder%2F&delimiter=%2F&endpoint=second"
-        await self.call("/api/stats", query=query)
-        self.backend.assert_awaited_once()
-        self.assertEqual(self.scope["query_string"], b"")
+        for query in [b"endpoint=other", b"endpoint=default&endpoint=other",
+                      b"end%70oint=https%3A%2F%2Fexample.org", b"endpoint="]:
+            for method in ("GET", "POST"):
+                response = await self.call("/api/sqs/queues", method, query=query, origin=policy.ORIGIN)
+                self.assertEqual(response.status_code, 403)
+                self.backend.assert_not_called()
+        query = b"endpoint=default&prefix=folder%2F&delimiter=%2F"
         await self.call("/api/s3/buckets/demo/objects", query=query)
         self.backend.assert_awaited_once()
-        self.assertEqual(self.scope["query_string"], b"prefix=folder%2F&delimiter=%2F")
+        self.assertEqual(self.scope["query_string"], query)
 
-    async def test_lambda_metadata(self):
-        response = await self.call("/api/lambda/functions")
-        self.assertEqual(json.loads(response.body), {"functions": [{"FunctionName": "demo"}]})
+    def test_outbound_guard(self):
+        policy.check_destination("socket.connect", (None, policy.DESTINATION))
+        for target in [("127.0.0.1", 4566), (policy.DESTINATION[0], 443), ("::1", 4566, 0, 0)]:
+            with self.assertRaises(PermissionError):
+                policy.check_destination("socket.connect", (None, target))
 
 
 class RecordTest(unittest.TestCase):
