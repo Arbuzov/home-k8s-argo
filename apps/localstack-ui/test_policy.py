@@ -24,6 +24,7 @@ class PolicyTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_health_is_static(self):
         response = await self.call("/healthz", email="")
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.body), {"ok": True})
         self.backend.assert_not_called()
 
