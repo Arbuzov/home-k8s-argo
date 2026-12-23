@@ -28,6 +28,14 @@ class PolicyTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(response.body), {"ok": True})
         self.backend.assert_not_called()
 
+    async def test_logo_requires_owner(self):
+        response = await self.call("/stackport-logo.svg")
+        self.assertEqual(response.status_code, 200)
+        self.backend.assert_awaited_once()
+        for path, email in [("/stackport-logo.svg", ""), ("/other.svg", policy.OWNER)]:
+            self.assertEqual((await self.call(path, email=email)).status_code, 403)
+            self.backend.assert_not_called()
+
     async def test_denied_before_dispatch(self):
         for args in [
             ("/", "GET", ""), ("/api/stats", "GET", "other@example.com"),
