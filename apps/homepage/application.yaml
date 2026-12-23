@@ -158,7 +158,7 @@ spec:
                     href: https://dev.whitediver.keenetic.link/prometheus
                 - LocalStack:
                     icon: https://github.com/localstack.png
-                    description: StackPort · Read only
+                    description: StackPort · Route 53 Lab
                     href: https://stackport.whitediver.keenetic.link/
                     siteMonitor: http://localstack.localstack.svc.cluster.local:4566/_localstack/health
 

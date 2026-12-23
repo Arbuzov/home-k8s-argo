@@ -1,0 +1,12 @@
+lab.home.arpa:1053 {
+    bind 0.0.0.0
+    errors
+    health :8080
+    acl {
+        allow net 192.168.99.0/24
+        block
+    }
+    file /zone/lab.db {
+        reload 2s
+    }
+}
