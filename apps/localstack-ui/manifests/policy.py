@@ -2,18 +2,24 @@
 
 import json
 import re
+import threading
+from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
 
+import lab
 from backend.main import app
 
 OWNER = "info@whitediver.com"
 PAGES = {"/", "/resources", "/settings", "/about", "/favicon.svg", "/stackport-logo.svg"}
-SERVICES = {"s3", "sqs", "dynamodb", "sns", "lambda", "cloudformation"}
+SERVICES = {"s3", "sqs", "dynamodb", "sns", "lambda", "cloudformation", "route53"}
 PAGES.update(f"/resources/{service}" for service in SERVICES)
 ASSET = re.compile(r"/(?:assets/[A-Za-z0-9_.-]+|aws-icons/[A-Za-z0-9_-]+\.svg)")
 OBJECT_LIST = re.compile(r"/api/s3/buckets/[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/objects")
+ZONE_DETAIL = re.compile(r"/api/resources/route53/hosted_zones/(?:/hostedzone/)?[A-Za-z0-9_-]{1,64}")
+LAB_LOCK = threading.Lock()
 FUNCTIONS = "/api/lambda/functions"
 FUNCTION_FIELDS = {
     "FunctionName", "FunctionArn", "Runtime", "Handler", "CodeSize", "Timeout",
@@ -22,8 +28,44 @@ FUNCTION_FIELDS = {
 LISTS = {
     "/api/endpoints", "/api/health", "/api/stats", "/api/s3/buckets",
     "/api/s3/upload-config", "/api/sqs/queues", "/api/dynamodb/tables",
-    "/api/sns/topics", FUNCTIONS, "/api/resources/cloudformation",
+    "/api/sns/topics", FUNCTIONS, "/api/resources/cloudformation", "/api/resources/route53",
 }
+
+
+def lab_records(body):
+    api = lab.client()
+    zid = lab.zone_id(api)
+    if body is not None:
+        with LAB_LOCK:
+            lab.modify(api, zid, body)
+    return {"zone": lab.ZONE, "records": list(lab.records(api, zid))}
+
+
+async def lab_response(request):
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    body = None
+    if request.method == "POST":
+        if (request.headers.get("origin") != "https://stackport.whitediver.keenetic.link"
+                or request.headers.get("x-lab-request") != "change"
+                or request.headers.get("content-type") != "application/json"):
+            return JSONResponse({"detail": "Only same-origin changes are allowed"}, 403)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            return JSONResponse({"detail": "Invalid JSON"}, 400)
+    elif request.method != "GET":
+        return JSONResponse({"detail": "Unsupported method"}, 405)
+    try:
+        return JSONResponse(await run_in_threadpool(lab_records, body))
+    except ValueError as error:
+        return JSONResponse({"detail": str(error)}, 400)
+    except ClientError:
+        return JSONResponse({"detail": "Route 53 rejected the request. Refresh and retry."}, 409)
+    except (BotoCoreError, RuntimeError):
+        return JSONResponse({"detail": "Lab zone unavailable. Refresh before retrying."}, 503)
 
 
 @app.middleware("http")
@@ -35,8 +77,12 @@ async def restrict(request, call_next):
         return JSONResponse({"detail": "Owner access required"}, status_code=403)
 
     path = request.scope["path"]
+    if path == "/api/lab/records":
+        return await lab_response(request)
+    if path == "/lab.js" and request.method == "GET":
+        return FileResponse(Path(__file__).with_name("lab.js"), media_type="text/javascript")
     objects = OBJECT_LIST.fullmatch(path)
-    allowed = path in PAGES or ASSET.fullmatch(path) or path in LISTS or objects
+    allowed = path in PAGES or ASSET.fullmatch(path) or path in LISTS or objects or ZONE_DETAIL.fullmatch(path)
     if request.method not in {"GET", "HEAD"} or not allowed:
         return JSONResponse({"detail": "Only resource lists are enabled"}, status_code=403)
 

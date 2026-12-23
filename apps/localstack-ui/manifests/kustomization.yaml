@@ -3,8 +3,16 @@ kind: Kustomization
 namespace: localstack
 resources:
   - dashboard.yaml
+  - dns.yaml
 configMapGenerator:
   - name: stackport
     files:
       - nginx.conf
       - policy.py
+      - lab.js
+      - lab.py
+  - name: route53-lab
+    files:
+      - Corefile
+      - sync_zone.py
+      - lab.py

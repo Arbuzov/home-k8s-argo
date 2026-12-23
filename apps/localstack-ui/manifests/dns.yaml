@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: route53-lab
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: route53-lab
+  template:
+    metadata:
+      labels:
+        app: route53-lab
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/hostname: kube-master
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - &sync
+          name: bootstrap
+          image: davireis/stackport:0.4.16@sha256:65aa8402c2340da856b84e6a6e500e274d7616645034756e73dfa9edb0649b58
+          command: [python, -B, /config/sync_zone.py, --init]
+          env:
+            - name: AWS_EC2_METADATA_DISABLED
+              value: "true"
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: zone
+              mountPath: /zone
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 160Mi
+      containers:
+        - <<: *sync
+          name: sync
+          command: [python, -B, /config/sync_zone.py]
+        - name: dns
+          image: registry.aliyuncs.com/google_containers/coredns:v1.13.1@sha256:6300daf5e7424c6f206bee23c62d19eaed77969aefcba08964dd361026cbb69e
+          args: ["-conf", "/config/Corefile"]
+          securityContext:
+            <<: *restricted
+            capabilities:
+              drop: [ALL]
+              add: [NET_BIND_SERVICE]
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            timeoutSeconds: 4
+          resources:
+            requests:
+              cpu: 10m
+              memory: 24Mi
+            limits:
+              memory: 96Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: zone
+              mountPath: /zone
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: route53-lab
+        - name: zone
+          emptyDir:
+            sizeLimit: 4Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: route53-lab
+spec:
+  externalIPs: [192.168.99.44]
+  externalTrafficPolicy: Local
+  selector:
+    app: route53-lab
+  ports:
+    - name: udp
+      port: 53
+      targetPort: 1053
+      protocol: UDP
+    - name: tcp
+      port: 53
+      targetPort: 1053
+      protocol: TCP
