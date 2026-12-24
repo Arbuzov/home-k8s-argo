@@ -36,6 +36,7 @@ spec:
             - --require-hashes
             - --no-cache-dir
             - --no-compile
+            - --upgrade
             - --target=/packages
             - -r
             - /config/requirements.txt

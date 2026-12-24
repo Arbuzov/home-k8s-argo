@@ -12,12 +12,22 @@ no ledger data. Cluster administrators with access to Secrets or pod exec retain
 Create the `fava` namespace first, then provision these Secrets and the wheel
 cache outside Git before the first sync. The router terminates TLS. The shared
 Google proxy needs `--set-xauthrequest=true` and the parent-domain session cookie.
+Choose the owner's existing address from the Google proxy allowlist. The login
+redirect returns to the overview so financial filters stay out of OAuth URLs.
 
 - Secret `fava-owner`, key `email`, contains the single Google account.
 - Secret `fava-ledger`, key `finance.beancount`, contains a validated snapshot.
   Keep the canonical file and original statements in private storage. The mounted
   copy is read-only. Check the size before replacing it because a Secret has a
   1 MiB limit. Use private persistent storage when approaching that limit.
+
+From the private directory containing the validated journal and a single-line
+`owner-email.txt` file, create the Secrets once.
+
+```sh
+kubectl --context kubernetes-local -n fava create secret generic fava-owner --from-file=email=owner-email.txt
+kubectl --context kubernetes-local -n fava create secret generic fava-ledger --from-file=finance.beancount
+```
 
 Validate each new file with Beancount and reconcile its entries against the source
 before replacing the Secret. Restart the deployment after changing either Secret
@@ -36,5 +46,7 @@ python -m pip download --only-binary=:all: --require-hashes -r manifests/require
 ```
 
 Remove the temporary pod after seeding. The init container verifies every wheel
-against the lock file before installation. Only the serving container sees the
+against the lock file before installation. The upgrade flag replaces partially
+installed packages on init retries using the same pinned wheels.
+Only the serving container sees the
 financial data. Refresh wheels before merging dependency changes.
