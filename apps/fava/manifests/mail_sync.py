@@ -101,21 +101,18 @@ def gmail_auth(msg):
         len(results) == 1 and len(msg.get_all("From", [])) == 1, "sender-verification"
     )
     edge = False
-    previous = ""
     for name, value in msg.items():
         if name.lower() == "received" and re.search(
             r"\bby\s+mx\.google\.com\b", str(value), re.I
         ):
-            check(previous == "return-path", "sender-verification")
             edge = True
-        elif edge and name.lower() != "received-spf":
+        elif edge and name.lower() not in ("received-spf", "return-path"):
             check(
                 name.lower() == "authentication-results"
                 and str(value).strip() == results[0],
                 "sender-verification",
             )
             return results[0]
-        previous = name.lower()
     raise Review("sender-verification")
 
 
@@ -229,7 +226,7 @@ def synchronize(ledger, gmail):
         ok=True,
         processed=done,
         pending=len(todo) - done,
-        more=not listed,
+        more=not listed or done < len(todo),
         **ledger.publish(),
     )
 

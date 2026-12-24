@@ -108,6 +108,9 @@ class SyncTest(unittest.TestCase):
 
     def test_currency_restricted_category(self):
         base = BASE.replace("open Expenses:Groceries", "open Expenses:Groceries RUB")
+        base = base.replace(
+            "2020-01-01 open Expenses", "2020-02-01 open Expenses"
+        ).replace("2020-01-02 *", "2020-02-02 *")
         base += "2020-01-01 open Assets:Test:USD\n"
         self.sources["accounts"]["other"] = "Assets:Test:USD"
         ledger = Ledger(base, self.sources, self.root)
@@ -132,6 +135,10 @@ class SyncTest(unittest.TestCase):
             )
 
     def test_sender_and_storage(self):
+        reordered = Mail().message("a")
+        del reordered["Return-Path"]
+        reordered["Return-Path"] = "<test@ofd.invalid>"
+        self.assertIn("dkim=pass", mail_sync.gmail_auth(reordered))
         extra = Mail().message("a")
         extra["Received"] = "from bogus.invalid by mx.google.com"
         with self.assertRaisesRegex(Review, "sender-verification"):
@@ -159,3 +166,11 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(bank_money(value), 123045)
         with self.assertRaises(Review):
             bank_money("1,230")
+        with self.assertRaises(Review):
+            bank_money("12 30,45")
+
+    def test_processing_deadline(self):
+        with patch.object(mail_sync, "monotonic", side_effect=[0, 0, 0, 0, 151]):
+            result = mail_sync.synchronize(self.ledger, Mail())
+        self.assertTrue(result["more"])
+        self.assertNotIn("checkpoint", self.ledger.state)

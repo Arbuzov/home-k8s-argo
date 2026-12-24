@@ -140,6 +140,18 @@ class Ledger:
         self.state["files"][key] = result
         return result
 
+    def category_account(self, description, currency, day):
+        other, category = classify(description)
+        allowed = self.currencies.get(other)
+        if allowed and currency not in allowed:
+            other += ":" + currency
+        check(self.opened.get(other, day) <= day, "category-date")
+        check(
+            not self.currencies.get(other) or currency in self.currencies[other],
+            "category-currency",
+        )
+        return other, category
+
     def statement(self, groups, doc):
         additions = {}
         seen = Counter()
@@ -173,8 +185,7 @@ class Ledger:
                     continue
                 if self.baseline[key] or existing[key]:
                     raise Review("ambiguous-overlap")
-                other, _ = classify(r["description"])
-                check(self.opened.get(other, r["date"]) <= r["date"], "category-date")
+                self.category_account(r["description"], cur, r["date"])
                 for shift in (-3, -2, -1, 1, 2, 3):
                     nearby = (
                         date.fromisoformat(r["date"]) + timedelta(days=shift)
@@ -207,13 +218,9 @@ class Ledger:
         extra = {}
         for ref, r in sorted(tx.items()):
             d, desc, cur = r["date"], r["description"], r["currency"]
-            other, category = classify(desc)
-            allowed = self.currencies.get(other)
-            if allowed and cur not in allowed:
-                other += ":" + cur
+            other, category = self.category_account(desc, cur, d)
             if other not in self.opened:
                 extra[other] = min(d, extra.get(other, d))
-            check(self.opened.get(other, d) <= d, "category-date")
             amt = Decimal(r["cents"]) / 100
             parts.append(
                 f"{d} ! {quote(desc)} ^mail-{ref}\n  category: {quote(category)}\n"
