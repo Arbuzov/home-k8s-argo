@@ -1,0 +1,129 @@
+import tempfile
+import unittest
+from email.message import EmailMessage
+from pathlib import Path
+from unittest.mock import patch
+
+from werkzeug.test import Client
+
+import mail_sync
+from formats import Review, receipt, row
+from journal import Ledger
+
+BASE = """2020-01-01 open Assets:Test:RUB
+2020-01-01 open Expenses:Groceries
+2020-01-02 * "Samokat" ^test
+  Assets:Test:RUB  -10 RUB
+  Expenses:Groceries  10 RUB
+"""
+CHECK = """Кассовый чек / Приход ДАТА ВЫДАЧИ 02.01.2020 12:00
+ФН 1234567890123456 ФД 123 ФПД 456
+Место расчетов: samokat.ru
+Цена за ед. Кол. Сумма 1. Товар 5.00 2 10.00 Товар Полный расчет ИТОГО 10.00"""
+
+
+class Mail:
+    def ids(self, query):
+        return ["ab", "ab", "cd"]
+
+    def message(self, uid):
+        msg = EmailMessage()
+        msg["From"] = "test@ofd.invalid"
+        msg["Authentication-Results"] = "mx.google.com; dkim=pass header.d=ofd.invalid"
+        msg.set_content(CHECK)
+        return msg
+
+
+class SyncTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.sources = dict(
+            ofd=["ofd.invalid"],
+            banks=[],
+            since=0,
+            accounts={"test": "Assets:Test:RUB"},
+            originals=[],
+        )
+        self.ledger = Ledger(BASE, self.sources, self.root)
+
+    def statement(self, *rows):
+        return self.ledger.statement([("test", "RUB", rows)], "doc")
+
+    def test_replay(self):
+        first = mail_sync.synchronize(self.ledger, Mail())
+        self.assertEqual(
+            (first["processed"], first["transactions"], first["receipts"]), (2, 1, 1)
+        )
+        restored = Ledger(BASE, self.sources, self.root)
+        self.assertEqual(mail_sync.synchronize(restored, Mail())["processed"], 0)
+        self.assertEqual(restored.render().count(b'event "receipt-item"'), 1)
+        self.assertIn(b'bank_ref: "test"', restored.render())
+
+    def test_overlap(self):
+        old = row("2020-01-02", -1000, "Samokat")
+        fresh = row("2020-01-09", -1000, "Samokat")
+        self.assertEqual(self.statement(old, fresh, fresh), "added")
+        self.assertEqual(self.statement(fresh, fresh), "overlap")
+        self.assertEqual(self.ledger.publish()["transactions"], 3)
+        with self.assertRaisesRegex(Review, "posting-date-overlap"):
+            self.statement(
+                row("2020-02-15", -300, "New"), row("2020-01-03", -1000, "Samokat")
+            )
+        self.assertEqual(self.ledger.publish()["transactions"], 3)
+        with self.assertRaisesRegex(Review, "ambiguous-overlap"):
+            self.statement(old, old)
+
+    def test_refund_and_conflict(self):
+        self.assertEqual(
+            receipt(CHECK.replace("Приход", "Возврат прихода"))["items"][0]["quantity"],
+            "-2",
+        )
+        self.ledger.ticket(CHECK)
+        with self.assertRaisesRegex(Review, "conflicting-receipt"):
+            self.ledger.ticket(CHECK.replace("Товар 5", "Другой 5"))
+        with self.assertRaisesRegex(Review, "receipt-total"):
+            receipt(CHECK.replace("ИТОГО 10", "ИТОГО 19"))
+        with self.assertRaisesRegex(Review, "advance"):
+            receipt(CHECK + " Способ расчета аванс")
+
+    def test_currency_restricted_category(self):
+        base = BASE.replace("open Expenses:Groceries", "open Expenses:Groceries RUB")
+        base += "2020-01-01 open Assets:Test:USD\n"
+        self.sources["accounts"]["other"] = "Assets:Test:USD"
+        ledger = Ledger(base, self.sources, self.root)
+        ledger.statement(
+            [("other", "USD", [row("2020-01-04", -200, "Samokat")])], "doc"
+        )
+        self.assertIn(b"open Expenses:Groceries:USD", ledger.render())
+        self.assertEqual(ledger.publish()["transactions"], 2)
+
+    def test_trigger(self):
+        key = self.root / "key"
+        key.write_text("test")
+        with (
+            patch.object(mail_sync, "KEY", key),
+            patch.object(mail_sync, "CREDENTIAL", self.root / "absent"),
+        ):
+            c = Client(mail_sync.handler)
+            self.assertEqual(c.get("/sync").status_code, 404)
+            self.assertEqual(c.post("/sync").status_code, 403)
+            self.assertEqual(
+                c.post("/sync", headers={"X-Fava-Trigger": "test"}).status_code, 503
+            )
+
+    def test_sender_and_storage(self):
+        msg = Mail().message("a")
+        msg.replace_header(
+            "Authentication-Results",
+            "mx.google.com; dkim=pass header.d=ofd.invalid.example",
+        )
+        with self.assertRaisesRegex(Review, "sender-verification"):
+            mail_sync.process(self.ledger, msg, "a")
+        self.ledger.publish()
+        with self.assertRaisesRegex(Review, "changed-baseline"):
+            Ledger(BASE + "\n", self.sources, self.root)
+        self.ledger.index.unlink()
+        with self.assertRaisesRegex(Review, "missing-index"):
+            Ledger(BASE, self.sources, self.root)
