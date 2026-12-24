@@ -16,22 +16,71 @@ Choose the owner's existing address from the Google proxy allowlist. The login
 redirect returns to the overview so financial filters stay out of OAuth URLs.
 
 - Secret `fava-owner`, key `email`, contains the single Google account.
-- Secret `fava-ledger`, key `finance.beancount`, contains a validated snapshot.
-  Keep the canonical file and original statements in private storage. The mounted
-  copy is read-only. Check the size before replacing it because a Secret has a
-  1 MiB limit. Use private persistent storage when approaching that limit.
+- Secret `fava-base`, key `finance.beancount`, contains the validated original
+  snapshot. Keep this file unchanged and retain the source documents privately.
+- Secret `fava-sources`, key `config.json`, holds the expected Gmail address
+  (`owner`), exact bank addresses (`banks`), receipt domains (`ofd`), earliest
+  Gmail timestamp in seconds (`since`), SHA-256 hashes of included files
+  (`originals`) and the private map of hashed account IDs to open Beancount
+  accounts (`accounts`). Build the mapping using the adapters in `formats.py`.
+- Secret `fava-trigger`, key `key`, contains the random n8n header credential.
+- Secret `fava-gmail`, key `oauth.json`, contains the desktop OAuth client ID,
+  client secret and offline refresh token as `client_id`, `client_secret` and
+  `refresh_token`. Only the Gmail read-only scope is accepted. The importer
+  verifies the mailbox address after refresh. Missing consent pauses imports.
 
 From the private directory containing the validated journal and a single-line
 `owner-email.txt` file, create the Secrets once.
 
 ```sh
 kubectl --context kubernetes-local -n fava create secret generic fava-owner --from-file=email=owner-email.txt
-kubectl --context kubernetes-local -n fava create secret generic fava-ledger --from-file=finance.beancount
+kubectl --context kubernetes-local -n fava create secret generic fava-base --from-file=finance.beancount
 ```
 
-Validate each new file with Beancount and reconcile its entries against the source
-before replacing the Secret. Restart the deployment after changing either Secret
-and verify the owner session, ledger errors and transaction count.
+Provision a separate 1Gi ReadWriteOnce claim `fava-state` on the same local SSD
+as the wheel cache. Before first deployment, run `Ledger(base, sources, root).publish()`
+with the exact base text, parsed private config and mounted claim root. Restore an
+existing index when migrating. Keep `index.json` and `published/finance.beancount`
+together, writable by UID 10001. Back up the index, original baseline and private
+settings before changing the adapters. A missing index with an existing journal
+or a changed baseline stops the importer. Restore the matching files to recover.
+Fava sees only the published directory, mounted read-only.
+
+## Mail import
+
+The hourly n8n workflow and its manual trigger call
+`POST http://fava-import.fava.svc.cluster.local:8081/sync` with the
+`X-Fava-Trigger` credential. There is no public route to this port. Responses
+contain counts or an error code. A NetworkPolicy limits the sync port to n8n
+pods on networks with policy enforcement. Only the importer can read Gmail credentials.
+The report container retains the existing owner check. Neither container needs
+a Kubernetes API token.
+
+Each run processes up to 40 messages. A seven-day lookback protects against
+late delivery. Message and file hashes suppress replays. The importer accepts
+supported IDBank PDF and XLSX statements, T-Bank CSV exports and itemized
+fiscal mail. It checks statement totals where available. For each account the
+importer compares signed amounts, posting dates and occurrence counts. Nearby
+dates with equal amounts or increased multiplicity require reconciliation.
+Equal amounts on the same day across separate statements may also need manual
+comparison. Each validated attachment is independent, so a locked attachment
+does not block its valid siblings. A failed Gmail API run discards uncommitted
+changes and leaves the checkpoint untouched. The worker rebuilds the published
+view from the index on startup. Unsupported formats and conflicting receipts remain
+in the private review index. Inspect `review` by hashed Gmail message ID and
+optional MIME part number. To retry a corrected parser, stop the worker, back
+up the index, clear the affected mail and review keys and rewind the checkpoint.
+
+Fiscal identifiers deduplicate final receipts. Returns carry negative quantities
+and amounts. Advances are skipped. Item events are separate from monetary
+postings. A bank reference requires a unique merchant, date and amount match.
+The importer validates the complete journal before replacing the published file.
+Verify the owner's session, transaction count, item count and zero ledger errors
+after deployment. Run tests from this directory with the locked dependencies.
+
+```sh
+PYTHONPATH=manifests python -B -m unittest discover -s tests
+```
 
 ## Offline startup
 
@@ -48,5 +97,5 @@ python -m pip download --only-binary=:all: --require-hashes -r manifests/require
 Remove the temporary pod after seeding. The init container verifies every wheel
 against the lock file before installation. The upgrade flag replaces partially
 installed packages on init retries using the same pinned wheels.
-Only the serving container sees the
-financial data. Refresh wheels before merging dependency changes.
+The install container sees no financial data. Refresh wheels before merging
+dependency changes.

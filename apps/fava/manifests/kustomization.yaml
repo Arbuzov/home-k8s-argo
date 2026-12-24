@@ -7,4 +7,7 @@ configMapGenerator:
   - name: fava-config
     files:
       - server.py
+      - formats.py
+      - journal.py
+      - mail_sync.py
       - requirements.txt

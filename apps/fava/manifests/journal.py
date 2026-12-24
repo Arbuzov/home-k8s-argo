@@ -1,0 +1,261 @@
+"""Build a verified journal from one immutable baseline and an import index."""
+
+from collections import Counter
+from datetime import date, timedelta
+from decimal import Decimal
+import json
+import os
+from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
+
+from beancount import loader
+from beancount.core.data import Event, Transaction, Open
+
+from formats import (
+    Review,
+    check,
+    clean,
+    digest,
+    id_pdf,
+    id_xlsx,
+    pdf_text,
+    receipt,
+    t_csv,
+)
+
+
+def atomic_write(path, data):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        try:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+            f.close()
+            os.replace(f.name, path)
+            if os.name == "posix":
+                directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+
+def quote(s):
+    return json.dumps(clean(re.sub(r"[\x00-\x1f]", " ", s)), ensure_ascii=False)
+
+
+def classify(desc):
+    if re.search("комисси|обслуживан|commission|service fee", desc, re.I):
+        return "Expenses:BankFees", "Банк и комиссии"
+    if re.search("обмен валют|продажа валют|конвертац|currency exchange", desc, re.I):
+        return "Assets:Clearing:FX", "Обмен валют"
+    if re.search("перевод|transfer", desc, re.I):
+        return "Assets:Clearing:Transfers", "Переводы"
+    if re.search("погашени|repayment", desc, re.I):
+        return "Assets:Clearing:Repayment", "Погашение"
+    if merchant(desc):
+        return "Expenses:Groceries", "Супермаркеты"
+    return "Assets:Clearing:Unclassified", "Не разобрано"
+
+
+def merchant(s):
+    for pattern, name in [
+        (r"вкусвилл|vkusvill", "vkusvill"),
+        (r"самокат|умный ритейл|samokat", "samokat"),
+    ]:
+        if re.search(pattern, s, re.I):
+            return name
+
+
+class Ledger:
+    def __init__(self, base, sources, root):
+        self.base = base
+        self.sources = sources
+        self.root = Path(root)
+        self.index = self.root / "index.json"
+        self.view = self.root / "published" / "finance.beancount"
+        self.view.parent.mkdir(exist_ok=True)
+        self.state = {
+            "base": digest(base),
+            "files": {},
+            "transactions": {},
+            "receipts": {},
+            "mail": {},
+            "review": {},
+        }
+        if self.index.exists():
+            self.state = json.loads(self.index.read_bytes())
+        else:
+            check(not self.view.exists(), "missing-index")
+        check(self.state["base"] == digest(base), "changed-baseline")
+        entries, errors, _ = loader.load_string(base)
+        check(not errors, "baseline-errors")
+        self.opened = {
+            e.account: e.date.isoformat() for e in entries if isinstance(e, Open)
+        }
+        self.currencies = {
+            e.account: e.currencies for e in entries if isinstance(e, Open)
+        }
+        self.baseline = Counter()
+        self.purchases = []
+        for t in entries:
+            if isinstance(t, Transaction):
+                check(len(t.postings) == 2, "baseline-postings")
+                p = t.postings[0]
+                check(
+                    p.account.startswith("Assets:")
+                    and p.units
+                    and p.units.number * 100 == int(p.units.number * 100),
+                    "baseline-amount",
+                )
+                key = (p.account, t.date.isoformat(), int(p.units.number * 100))
+                self.baseline[key] += 1
+                if p.units.currency == "RUB" and merchant(t.narration):
+                    self.purchases.append(
+                        (
+                            key[1],
+                            -key[2],
+                            merchant(t.narration),
+                            next(iter(t.links), ""),
+                        )
+                    )
+        check(self.baseline, "empty-baseline")
+
+    def document(self, raw):
+        key = digest(raw)
+        if key in self.state["files"] or key in self.sources["originals"]:
+            return "known"
+        if raw.startswith(b"%PDF"):
+            groups = [id_pdf(pdf_text(raw))]
+        elif raw.startswith((b"PK", b"\xd0\xcf")):
+            groups = [id_xlsx(raw)]
+        else:
+            groups = t_csv(raw)
+        result = self.statement(groups, key)
+        self.state["files"][key] = result
+        return result
+
+    def statement(self, groups, doc):
+        additions = {}
+        seen = Counter()
+        existing = Counter(
+            (r["account"], r["date"], r["cents"])
+            for r in self.state["transactions"].values()
+        )
+        for token, cur, rows in groups:
+            account = self.sources["accounts"].get(token)
+            check(
+                account in self.opened and account.endswith(":" + cur),
+                "unknown-account",
+            )
+            for r in rows:
+                check(
+                    self.opened[account] <= r["date"] <= date.today().isoformat(),
+                    "date-outside-account",
+                )
+                key = (account, r["date"], r["cents"])
+                seen[key] += 1
+                if seen[key] <= self.baseline[key] + existing[key]:
+                    continue
+                if self.baseline[key] or existing[key]:
+                    raise Review("ambiguous-overlap")
+                for shift in (-3, -2, -1, 1, 2, 3):
+                    nearby = (
+                        date.fromisoformat(r["date"]) + timedelta(days=shift)
+                    ).isoformat()
+                    alt = (account, nearby, r["cents"])
+                    check(
+                        not self.baseline[alt] and not existing[alt],
+                        "posting-date-overlap",
+                    )
+                ref = digest(json.dumps([key, seen[key]]))[:24]
+                additions[ref] = dict(r, account=account, currency=cur, document=doc)
+        self.state["transactions"].update(additions)
+        return "added" if additions else "overlap"
+
+    def ticket(self, text):
+        r = receipt(text)
+        old = self.state["receipts"].get(r["id"])
+        if old:
+            check(old == r, "conflicting-receipt")
+            return "known"
+        check(r["date"] <= date.today().isoformat(), "future-receipt")
+        self.state["receipts"][r["id"]] = r
+        return "receipt"
+
+    def render(self):
+        tx = self.state["transactions"]
+        receipts = self.state["receipts"]
+        parts = [self.base.rstrip()]
+        purchases = list(self.purchases)
+        extra = {}
+        for ref, r in sorted(tx.items()):
+            d, desc, cur = r["date"], r["description"], r["currency"]
+            other, category = classify(desc)
+            allowed = self.currencies.get(other)
+            if allowed and cur not in allowed:
+                other += ":" + cur
+            if other not in self.opened:
+                extra[other] = min(d, extra.get(other, d))
+            check(self.opened.get(other, d) <= d, "category-date")
+            amt = Decimal(r["cents"]) / 100
+            parts.append(
+                f"{d} ! {quote(desc)} ^mail-{ref}\n  category: {quote(category)}\n"
+                f'  status: "Импорт из почты"\n  document: "{r["document"][:24]}"\n'
+                f"  {r['account']}  {amt:.2f} {cur}\n  {other}  {-amt:.2f} {cur}"
+            )
+            if cur == "RUB" and merchant(desc):
+                purchases.append((d, -r["cents"], merchant(desc), "mail-" + ref))
+        parts.extend(f"{d} open {name}" for name, d in sorted(extra.items()))
+        keys = Counter(
+            (r["date"], r["cents"], merchant(r["shop"])) for r in receipts.values()
+        )
+        n = 0
+        for ref, r in sorted(receipts.items()):
+            key = (r["date"], r["cents"], merchant(r["shop"]))
+            matches = [p[3] for p in purchases if p[:3] == key]
+            match = matches[0] if key[2] and keys[key] == len(matches) == 1 else ""
+            for line in r["items"]:
+                n += 1
+                rub = Decimal(line["cents"]) / 100
+                desc = f"{r['shop']} · {line['product']} · {line['quantity']} {line['unit']} · {rub:.2f} RUB"
+                parts.append(
+                    f'{r["date"]} event "receipt-item" {quote(desc)}\n'
+                    f'  receipt: "{ref[:24]}"\n  shop: {quote(r["shop"])}\n'
+                    f"  product: {quote(line['product'])}\n  unit: {quote(line['unit'])}\n"
+                    f"  quantity: {line['quantity']}\n  rub: {rub:.2f}\n  bank_ref: {quote(match)}"
+                )
+        if self.state.get("sync"):
+            counts = Counter(self.state["review"].values())
+            info = f"{self.state['sync']} · review {dict(counts)}"
+            parts.append(f'{self.state["sync"][:10]} event "mail-sync" {quote(info)}')
+        data = "\n\n".join(parts) + "\n"
+        parsed, errors, _ = loader.load_string(data)
+        check(not errors, "journal-validation")
+        check(
+            sum(isinstance(t, Transaction) for t in parsed)
+            == sum(self.baseline.values()) + len(tx),
+            "transaction-count",
+        )
+        check(
+            sum(isinstance(t, Event) and t.type == "receipt-item" for t in parsed) == n,
+            "line-count",
+        )
+        return data.encode()
+
+    def publish(self):
+        data = self.render()
+        atomic_write(
+            self.index,
+            json.dumps(self.state, ensure_ascii=False, sort_keys=True).encode(),
+        )
+        if not self.view.exists() or self.view.read_bytes() != data:
+            atomic_write(self.view, data)
+        return dict(
+            transactions=sum(self.baseline.values()) + len(self.state["transactions"]),
+            receipts=len(self.state["receipts"]),
+            review=len(self.state["review"]),
+        )

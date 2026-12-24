@@ -105,21 +105,87 @@ spec:
             - name: config
               mountPath: /config
               readOnly: true
-            - name: ledger
+            - name: state
               mountPath: /ledger
+              subPath: published
               readOnly: true
             - name: packages
               mountPath: /packages
               readOnly: true
             - name: tmp
               mountPath: /tmp
+        - name: importer
+          image: python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+          command: [python, -B, /config/mail_sync.py]
+          env:
+            - name: PYTHONPATH
+              value: /packages
+            - name: HOME
+              value: /tmp
+          ports:
+            - name: sync
+              containerPort: 8081
+          readinessProbe:
+            tcpSocket:
+              port: sync
+            periodSeconds: 5
+            failureThreshold: 6
+          securityContext: *locked
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: packages
+              mountPath: /packages
+              readOnly: true
+            - name: ledger
+              mountPath: /base
+              readOnly: true
+            - name: sources
+              mountPath: /sources
+              readOnly: true
+            - name: trigger
+              mountPath: /trigger
+              readOnly: true
+            - name: gmail
+              mountPath: /gmail
+              readOnly: true
+            - name: state
+              mountPath: /state
+            - name: scratch
+              mountPath: /tmp
       volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: fava-state
+        - name: sources
+          secret:
+            secretName: fava-sources
+            defaultMode: 0440
+        - name: trigger
+          secret:
+            secretName: fava-trigger
+            defaultMode: 0440
+        - name: gmail
+          secret:
+            secretName: fava-gmail
+            optional: true
+            defaultMode: 0440
+        - name: scratch
+          emptyDir:
+            sizeLimit: 128Mi
         - name: config
           configMap:
             name: fava-config
         - name: ledger
           secret:
-            secretName: fava-ledger
+            secretName: fava-base
             defaultMode: 0440
         - name: wheels
           persistentVolumeClaim:
@@ -135,6 +201,17 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
+  name: fava-import
+spec:
+  selector:
+    app: fava
+  ports:
+    - port: 8081
+      targetPort: sync
+---
+apiVersion: v1
+kind: Service
+metadata:
   name: fava
 spec:
   selector:
@@ -142,6 +219,29 @@ spec:
   ports:
     - port: 80
       targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fava-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app: fava
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: n8n
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: n8n
+              app.kubernetes.io/name: n8n
+      ports:
+        - port: 8081
 ---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
