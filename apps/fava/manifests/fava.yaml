@@ -1,0 +1,165 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fava
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: fava
+  template:
+    metadata:
+      labels:
+        app: fava
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/hostname: kube-worker-3
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: install
+          image: python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+          command: [python, -m, pip, install]
+          args:
+            - --no-index
+            - --find-links=/wheels
+            - "--only-binary=:all:"
+            - --require-hashes
+            - --no-cache-dir
+            - --no-compile
+            - --target=/packages
+            - -r
+            - /config/requirements.txt
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 384Mi
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: wheels
+              mountPath: /wheels
+              readOnly: true
+            - name: packages
+              mountPath: /packages
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: fava
+          image: python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+          command: [python, -B, /config/server.py]
+          env:
+            - name: PYTHONPATH
+              value: /packages
+            - name: HOME
+              value: /tmp
+            - name: OWNER_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: fava-owner
+                  key: email
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext: *locked
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              memory: 512Mi
+          startupProbe:
+            httpGet: &health
+              port: http
+              path: /healthz
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet: *health
+            periodSeconds: 30
+            timeoutSeconds: 8
+            failureThreshold: 5
+          readinessProbe:
+            httpGet: *health
+            periodSeconds: 5
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: ledger
+              mountPath: /ledger
+              readOnly: true
+            - name: packages
+              mountPath: /packages
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: fava-config
+        - name: ledger
+          secret:
+            secretName: fava-ledger
+            defaultMode: 0440
+        - name: wheels
+          persistentVolumeClaim:
+            claimName: fava-wheels
+            readOnly: true
+        - name: packages
+          emptyDir:
+            sizeLimit: 192Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fava
+spec:
+  selector:
+    app: fava
+  ports:
+    - port: 80
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fava
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.mcp.svc.cluster.local/oauth2/auth
+    nginx.ingress.kubernetes.io/auth-signin: https://notes.whitediver.keenetic.link/oauth2/start?rd=https://dev.whitediver.keenetic.link/fava/
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: dev.whitediver.keenetic.link
+      http:
+        paths:
+          - path: /fava
+            pathType: Prefix
+            backend:
+              service:
+                name: fava
+                port:
+                  number: 80
