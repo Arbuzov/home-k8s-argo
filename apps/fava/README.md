@@ -35,8 +35,14 @@ From the private directory containing the validated journal and a single-line
 ```sh
 kubectl --context kubernetes-local -n fava create secret generic fava-owner --from-file=email=owner-email.txt
 kubectl --context kubernetes-local -n fava create secret generic fava-base --from-file=finance.beancount
+kubectl --context kubernetes-local -n fava create secret generic fava-sources --from-file=config.json
+kubectl --context kubernetes-local -n fava create secret generic fava-trigger --from-file=key
+kubectl --context kubernetes-local -n fava create secret generic fava-gmail --from-file=oauth.json
 ```
 
+The importer expects this application's baseline format with one asset posting
+first and one balancing posting per transaction, exact minor units and currency
+suffixes on bank accounts. Keep an offline backup of the original journal.
 Provision a separate 1Gi ReadWriteOnce claim `fava-state` on the same local SSD
 as the wheel cache. Before first deployment, run `Ledger(base, sources, root).publish()`
 with the exact base text, parsed private config and mounted claim root. Restore an
@@ -48,7 +54,9 @@ Fava sees only the published directory, mounted read-only.
 
 ## Mail import
 
-The hourly n8n workflow and its manual trigger call
+The workflow is managed in n8n separately from Git. Connect an hourly Schedule
+Trigger at minute 17 and a Manual Trigger to a single HTTP Request node with
+header auth, a 240 second timeout and no saved success data. Publish it to call
 `POST http://fava-import.fava.svc.cluster.local:8081/sync` with the
 `X-Fava-Trigger` credential. There is no public route to this port. Responses
 contain counts or an error code. A NetworkPolicy limits the sync port to n8n
@@ -70,6 +78,10 @@ view from the index on startup. Unsupported formats and conflicting receipts rem
 in the private review index. Inspect `review` by hashed Gmail message ID and
 optional MIME part number. To retry a corrected parser, stop the worker, back
 up the index, clear the affected mail and review keys and rewind the checkpoint.
+This retries rejected documents only. For previously accepted data, restore
+the last clean index and replay from that checkpoint. Monitor free space on
+the private claim and expand it before it lacks room for a second copy of
+the index and journal. Messages over the whole-response limit go to review.
 
 Fiscal identifiers deduplicate final receipts. Returns carry negative quantities
 and amounts. Advances are skipped. Item events are separate from monetary
