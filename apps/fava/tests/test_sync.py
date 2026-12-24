@@ -7,7 +7,7 @@ from unittest.mock import patch
 from werkzeug.test import Client
 
 import mail_sync
-from formats import Review, receipt, row
+from formats import Review, receipt, row, bank_money
 from journal import Ledger
 
 BASE = """2020-01-01 open Assets:Test:RUB
@@ -28,8 +28,10 @@ class Mail:
 
     def message(self, uid):
         msg = EmailMessage()
-        msg["From"] = "test@ofd.invalid"
+        msg["Return-Path"] = "<test@ofd.invalid>"
+        msg["Received"] = "from mail.ofd.invalid by mx.google.com with ESMTPS"
         msg["Authentication-Results"] = "mx.google.com; dkim=pass header.d=ofd.invalid"
+        msg["From"] = "test@ofd.invalid"
         msg.set_content(CHECK)
         return msg
 
@@ -74,6 +76,22 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.ledger.publish()["transactions"], 3)
         with self.assertRaisesRegex(Review, "ambiguous-overlap"):
             self.statement(old, old)
+        with self.assertRaisesRegex(Review, "ambiguous-overlap"):
+            self.statement(row("2020-01-02", -1000, "Other shop"))
+        with self.assertRaisesRegex(Review, "posting-date-overlap"):
+            self.statement(
+                row("2020-03-02", -200, "Shop"), row("2020-03-03", -200, "Shop")
+            )
+
+    def test_backlog(self):
+        class Many(Mail):
+            def ids(self, query):
+                return (str(i) for i in range(50))
+
+        self.assertTrue(mail_sync.synchronize(self.ledger, Many())["more"])
+        self.assertNotIn("checkpoint", self.ledger.state)
+        self.assertEqual(mail_sync.synchronize(self.ledger, Many())["processed"], 10)
+        self.assertIn("checkpoint", self.ledger.state)
 
     def test_refund_and_conflict(self):
         self.assertEqual(
@@ -114,6 +132,14 @@ class SyncTest(unittest.TestCase):
             )
 
     def test_sender_and_storage(self):
+        extra = Mail().message("a")
+        extra["Received"] = "from bogus.invalid by mx.google.com"
+        with self.assertRaisesRegex(Review, "sender-verification"):
+            mail_sync.process(self.ledger, extra, "a")
+        duplicate = Mail().message("a")
+        duplicate["Authentication-Results"] = "mx.google.com; dkim=fail"
+        with self.assertRaisesRegex(Review, "sender-verification"):
+            mail_sync.process(self.ledger, duplicate, "a")
         msg = Mail().message("a")
         msg.replace_header(
             "Authentication-Results",
@@ -127,3 +153,9 @@ class SyncTest(unittest.TestCase):
         self.ledger.index.unlink()
         with self.assertRaisesRegex(Review, "missing-index"):
             Ledger(BASE, self.sources, self.root)
+
+    def test_separators(self):
+        for value in ("1,230.45", "1230,45", "1.230,45", "1 230,45", 1230.45):
+            self.assertEqual(bank_money(value), 123045)
+        with self.assertRaises(Review):
+            bank_money("1,230")

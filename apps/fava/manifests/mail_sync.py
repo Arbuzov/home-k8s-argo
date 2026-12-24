@@ -85,19 +85,46 @@ class Gmail:
         )
 
 
+def gmail_auth(msg):
+    hops = msg.get_all("Received", [])
+    check(
+        sum(bool(re.search(r"\bby\s+mx\.google\.com\b", str(h), re.I)) for h in hops)
+        == 1,
+        "sender-verification",
+    )
+    results = [
+        str(h).strip()
+        for h in msg.get_all("Authentication-Results", [])
+        if str(h).strip().lower().startswith("mx.google.com;")
+    ]
+    check(
+        len(results) == 1 and len(msg.get_all("From", [])) == 1, "sender-verification"
+    )
+    edge = False
+    previous = ""
+    for name, value in msg.items():
+        if name.lower() == "received" and re.search(
+            r"\bby\s+mx\.google\.com\b", str(value), re.I
+        ):
+            check(previous == "return-path", "sender-verification")
+            edge = True
+        elif edge and name.lower() != "received-spf":
+            check(
+                name.lower() == "authentication-results"
+                and str(value).strip() == results[0],
+                "sender-verification",
+            )
+            return results[0]
+        previous = name.lower()
+    raise Review("sender-verification")
+
+
 def process(ledger, msg, ref):
+    auth = gmail_auth(msg)
     address = parseaddr(str(msg["From"]))[1].casefold()
     domain = address.rpartition("@")[2]
     sources = ledger.sources
     check(address in sources["banks"] or domain in sources["ofd"], "sender")
-    auth = next(
-        (
-            str(h)
-            for h in msg.get_all("Authentication-Results", [])
-            if str(h).lstrip().lower().startswith("mx.google.com;")
-        ),
-        "",
-    )
     check(
         re.search(
             r"\bdkim=pass\b[^;]*?header\.(?:i|d)=(?:[^;\s]*@)?(?:[\w-]+\.)*"
@@ -157,12 +184,16 @@ def synchronize(ledger, gmail):
     )
     after = state.get("checkpoint", ledger.sources["since"])
     todo = {}
+    deadline = monotonic() + 150
+    listed = True
     for mid in gmail.ids(query + " after:" + str(after)):
+        if monotonic() > deadline or len(todo) >= 40:
+            listed = False
+            break
         if digest(mid) not in state["mail"]:
             todo[mid] = None
-    deadline = monotonic() + 150
     done = 0
-    for mid in list(todo)[:40]:
+    for mid in todo:
         if monotonic() > deadline:
             break
         ref = digest(mid)
@@ -192,9 +223,15 @@ def synchronize(ledger, gmail):
         state["mail"][ref] = result
         done += 1
     state["sync"] = now.isoformat(timespec="seconds")
-    if done == len(todo):
+    if listed and done == len(todo):
         state["checkpoint"] = int(now.timestamp()) - 7 * 86400
-    return dict(ok=True, processed=done, pending=len(todo) - done, **ledger.publish())
+    return dict(
+        ok=True,
+        processed=done,
+        pending=len(todo) - done,
+        more=not listed,
+        **ledger.publish(),
+    )
 
 
 @WebRequest.application

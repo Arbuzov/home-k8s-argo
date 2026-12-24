@@ -52,7 +52,13 @@ def cents(s):
 
 
 def bank_money(s):
-    return cents(str(s).replace(",", ""))
+    value = re.sub(r"\s+", "", str(s))
+    if re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+\.\d{1,2}", value):
+        value = value.replace(",", "")
+    elif re.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+,\d{1,2}", value):
+        value = value.replace(".", "")
+    check(re.fullmatch(r"[+-]?\d+(?:[.,]\d{1,2})?", value), "ambiguous-money")
+    return cents(value)
 
 
 def receipt(text):

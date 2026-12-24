@@ -100,6 +100,7 @@ class Ledger:
             e.account: e.currencies for e in entries if isinstance(e, Open)
         }
         self.baseline = Counter()
+        self.details = Counter()
         self.purchases = []
         for t in entries:
             if isinstance(t, Transaction):
@@ -113,6 +114,7 @@ class Ledger:
                 )
                 key = (p.account, t.date.isoformat(), int(p.units.number * 100))
                 self.baseline[key] += 1
+                self.details[key, clean(t.narration).casefold()] += 1
                 if p.units.currency == "RUB" and merchant(t.narration):
                     self.purchases.append(
                         (
@@ -141,6 +143,12 @@ class Ledger:
     def statement(self, groups, doc):
         additions = {}
         seen = Counter()
+        descriptions = self.details.copy()
+        for old in self.state["transactions"].values():
+            descriptions[
+                (old["account"], old["date"], old["cents"]),
+                clean(old["description"]).casefold(),
+            ] += 1
         existing = Counter(
             (r["account"], r["date"], r["cents"])
             for r in self.state["transactions"].values()
@@ -159,16 +167,21 @@ class Ledger:
                 key = (account, r["date"], r["cents"])
                 seen[key] += 1
                 if seen[key] <= self.baseline[key] + existing[key]:
+                    detail = (key, clean(r["description"]).casefold())
+                    check(descriptions[detail] > 0, "ambiguous-overlap")
+                    descriptions[detail] -= 1
                     continue
                 if self.baseline[key] or existing[key]:
                     raise Review("ambiguous-overlap")
+                other, _ = classify(r["description"])
+                check(self.opened.get(other, r["date"]) <= r["date"], "category-date")
                 for shift in (-3, -2, -1, 1, 2, 3):
                     nearby = (
                         date.fromisoformat(r["date"]) + timedelta(days=shift)
                     ).isoformat()
                     alt = (account, nearby, r["cents"])
                     check(
-                        not self.baseline[alt] and not existing[alt],
+                        not self.baseline[alt] and not existing[alt] and not seen[alt],
                         "posting-date-overlap",
                     )
                 ref = digest(json.dumps([key, seen[key]]))[:24]
