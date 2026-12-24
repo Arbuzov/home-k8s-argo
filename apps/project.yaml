@@ -26,6 +26,8 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: esphome
     - server: https://kubernetes.default.svc
+      namespace: fava
+    - server: https://kubernetes.default.svc
       namespace: argo-cd
   clusterResourceWhitelist:
     - group: '*'

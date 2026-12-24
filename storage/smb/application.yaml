@@ -164,12 +164,6 @@ spec:
                     readonly: no
                     guestok: yes
                     veto: no
-                  - name: firefly-iii
-                    path: /share/samba/main/firefly-iii
-                    browsable: yes
-                    readonly: no
-                    guestok: yes
-                    veto: no
                   - name: smb-csi
                     path: /share/samba/main/smb-csi
                     browsable: yes
@@ -222,11 +216,6 @@ spec:
             type: hostPath
             hostPath: /srv/kubernetes/nfs/books
             mountPath: /share/samba/main/books
-          firefly-iii:
-            enabled: true
-            type: hostPath
-            hostPath: /srv/kubernetes/nfs/firefly-iii
-            mountPath: /share/samba/main/firefly-iii
           smb-csi:
             enabled: true
             type: hostPath
