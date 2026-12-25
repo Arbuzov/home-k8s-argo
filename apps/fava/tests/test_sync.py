@@ -110,11 +110,18 @@ class SyncTest(unittest.TestCase):
         self.assertNotIn(b'bank_ref: "mail-', ledger.render())
 
     def test_issuer_and_replay(self):
-        text = CHECK.replace("Место расчетов: samokat.ru", "ИНН: 0000000000")
-        self.ledger.ticket(text)
-        self.assertIn(b'reconciliation: "unknown-shop"', self.ledger.render())
+        text = CHECK.replace("Место расчетов: samokat.ru", "Shop ИНН: 0000000000")
+        subject = "Shop 02.01.2020 12:00"
         issuer = digest("inn:0000000000")
+        self.sources["issuer_names"] = {
+            issuer: "Shop",
+            digest("inn:0000000001"): "Shop",
+        }
         self.sources["issuer_shops"] = {issuer: "samokat.ru"}
+        self.ledger.ticket(text, "Another shop")
+        self.assertIn(b'reconciliation: "unknown-shop"', self.ledger.render())
+        self.assertIsNone(self.ledger.verified_issuer("Buyer ИНН: 0000000000", subject))
+        self.ledger.ticket(text, subject)
         self.assertIn(b'bank_ref: "test"', self.ledger.render())
         self.assertNotIn(b"0000000000", self.ledger.render())
         self.ledger.state.pop("issuers")
@@ -122,7 +129,18 @@ class SyncTest(unittest.TestCase):
         self.assertIn(b'bank_ref: "test"', self.ledger.render())
         self.assertEqual(self.ledger.ticket(text), "known")
         with self.assertRaisesRegex(Review, "conflicting-issuer"):
-            self.ledger.ticket(text.replace("0000000000", "0000000001"))
+            self.ledger.ticket(text.replace("0000000000", "0000000001"), subject)
+
+    def test_private_aliases(self):
+        for bad in ([], {"label": []}, {"label": ""}):
+            with self.assertRaisesRegex(Review, "invalid-bank_shops"):
+                Ledger(BASE, dict(self.sources, bank_shops=bad), self.root)
+        ledger = Ledger(
+            BASE.replace("Samokat", "Samokat Vkusvill"), self.sources, self.root
+        )
+        ledger.ticket(CHECK)
+        self.assertIn(b'reconciliation: "ambiguous"', ledger.render())
+        self.assertIn(b'bank_ref: ""', ledger.render())
 
     def test_ambiguous_bank(self):
         self.ledger.ticket(CHECK)
