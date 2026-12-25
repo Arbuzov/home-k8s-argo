@@ -7,7 +7,7 @@ from unittest.mock import patch
 from werkzeug.test import Client
 
 import mail_sync
-from formats import Review, receipt, row, bank_money
+from formats import Review, receipt, row, bank_money, t_movement
 from journal import Ledger
 
 BASE = """2020-01-01 open Assets:Test:RUB
@@ -133,6 +133,37 @@ class SyncTest(unittest.TestCase):
             self.assertEqual(
                 c.post("/sync", headers={"X-Fava-Trigger": "test"}).status_code, 503
             )
+
+    def test_card_movement(self):
+        payment = (
+            "02.01.2020\n10:01\n03.01.2020\n11:05\n-5.00 ₽ -5.00 ₽ Оплата в SHOP 1234\n"
+        )
+        credit = "02.01.2020\n08:15\n02.01.2020\n08:15\n+20.00 ₽ +20.00 ₽ Внутренний перевод —\n"
+        doc = (
+            "Справка о движении средств\nНомер лицевого счета: "
+            + "1" * 20
+            + "\nДвижение средств за период с 01.01.2020 по 31.01.2020\n"
+            + payment * 2
+            + credit
+            + "20,00 ₽Пополнения:\n10,00 ₽Расходы:"
+        )
+        account_hash, rows, period = t_movement(doc)
+        with self.assertRaisesRegex(Review, "unknown-movement"):
+            self.ledger.movement(account_hash, rows, "doc", period)
+        self.sources["movement_accounts"] = {account_hash: "Liabilities:TBank:Test:RUB"}
+        with patch("journal.pdf_text", return_value=doc):
+            self.assertEqual(self.ledger.document(b"%PDF example"), "added")
+            self.assertEqual(self.ledger.document(b"%PDF example"), "known")
+            self.assertEqual(self.ledger.document(b"%PDF resend"), "overlap")
+        self.assertEqual(self.ledger.publish()["transactions"], 4)
+        self.assertIn(b"Assets:Clearing:Transfers", self.ledger.render())
+        with self.assertRaisesRegex(Review, "ambiguous-movement"):
+            self.ledger.movement(account_hash, rows[1:], "incomplete", period)
+        with self.assertRaisesRegex(Review, "incomplete-movement"):
+            self.ledger.movement(account_hash, rows[:2], "missing-credit", period)
+        with self.assertRaisesRegex(Review, "movement-total"):
+            t_movement(doc.replace("10,00 ₽", "11,00 ₽"))
+        self.assertEqual(self.ledger.publish()["transactions"], 4)
 
     def test_sender_and_storage(self):
         reordered = Mail().message("a")

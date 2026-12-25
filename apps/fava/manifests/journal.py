@@ -1,7 +1,7 @@
 """Build a verified journal from one immutable baseline and an import index."""
 
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import os
@@ -22,6 +22,7 @@ from formats import (
     pdf_text,
     receipt,
     t_csv,
+    t_movement,
 )
 
 
@@ -58,6 +59,26 @@ def classify(desc):
         return "Assets:Clearing:Repayment", "Погашение"
     if merchant(desc):
         return "Expenses:Groceries", "Супермаркеты"
+    return "Assets:Clearing:Unclassified", "Не разобрано"
+
+
+def card_category(desc):
+    if desc.startswith(("Оплата ", "Возврат ", "Отмена операции оплаты")):
+        if merchant(desc):
+            return "Expenses:Groceries", "Супермаркеты"
+        if desc.startswith("Оплата услуг"):
+            return "Expenses:Services", "Услуги"
+        return "Expenses:Purchases", "Покупки"
+    if desc.startswith(("Плата за ", "Комиссия ")):
+        return "Expenses:BankFees", "Банк и комиссии"
+    if desc.startswith("Проценты по кредиту"):
+        return "Expenses:Interest", "Проценты по кредиту"
+    if desc.startswith("Снятие наличных"):
+        return "Assets:Clearing:Cash", "Наличные"
+    if desc.startswith(("Кэшбэк", "Компенсация покупки")):
+        return "Income:Rewards", "Бонусы и компенсации"
+    if re.search("перевод|пополнение|вывод средств", desc, re.I):
+        return "Assets:Clearing:Transfers", "Переводы"
     return "Assets:Clearing:Unclassified", "Не разобрано"
 
 
@@ -131,7 +152,13 @@ class Ledger:
         if key in self.state["files"] or key in self.sources["originals"]:
             return "known"
         if raw.startswith(b"%PDF"):
-            groups = [id_pdf(pdf_text(raw))]
+            text = pdf_text(raw)
+            if "Справка о движении средств" in text and "Номер лицевого счета:" in text:
+                token, rows, period = t_movement(text)
+                result = self.movement(token, rows, key, period)
+                self.state["files"][key] = result
+                return result
+            groups = [id_pdf(text)]
         elif raw.startswith((b"PK", b"\xd0\xcf")):
             groups = [id_xlsx(raw)]
         else:
@@ -140,8 +167,64 @@ class Ledger:
         self.state["files"][key] = result
         return result
 
-    def category_account(self, description, currency, day):
-        other, category = classify(description)
+    def movement(self, token, rows, doc, period):
+        account = self.sources.get("movement_accounts", {}).get(token)
+        check(
+            account
+            and re.fullmatch(
+                r"(?:Assets|Liabilities):TBank:[A-Z][A-Za-z0-9-]*:RUB", account
+            )
+            and account not in self.opened,
+            "unknown-movement-account",
+        )
+        check(
+            list(self.sources["movement_accounts"].values()).count(account) == 1,
+            "duplicate-account-map",
+        )
+
+        def identity(r):
+            return r["date"], r["time"], r["cents"]
+
+        previous = {}
+        for old in self.state["transactions"].values():
+            if old["account"] == account:
+                check(old.get("movement"), "mixed-account-sources")
+                previous.setdefault(identity(old), Counter())[old["description"]] += 1
+        batch = {}
+        start, end = period
+        today = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+        for r in rows:
+            check(r["date"] <= today, "future-movement")
+            self.category_account(r["description"], "RUB", r["date"], True)
+            batch.setdefault(identity(r), []).append(r)
+        check(
+            all(key in batch for key in previous if start <= key[0] <= end),
+            "incomplete-movement",
+        )
+        additions = {}
+        for key, group in batch.items():
+            if key in previous:
+                check(
+                    Counter(r["description"] for r in group) == previous[key],
+                    "ambiguous-movement",
+                )
+                continue
+            for n, r in enumerate(group):
+                ref = digest(json.dumps([account, key, n]))[:24]
+                check(
+                    ref not in self.state["transactions"] and ref not in additions,
+                    "duplicate-ref",
+                )
+                additions[ref] = dict(
+                    r, account=account, currency="RUB", movement=True, document=doc
+                )
+        self.state["transactions"].update(additions)
+        return "added" if additions else "overlap"
+
+    def category_account(self, description, currency, day, movement=False):
+        other, category = (
+            card_category(description) if movement else classify(description)
+        )
         allowed = self.currencies.get(other)
         if allowed and currency not in allowed:
             other += ":" + currency
@@ -218,18 +301,38 @@ class Ledger:
         extra = {}
         for ref, r in sorted(tx.items()):
             d, desc, cur = r["date"], r["description"], r["currency"]
-            other, category = self.category_account(desc, cur, d)
+            movement = r.get("movement", False)
+            other, category = self.category_account(desc, cur, d, movement)
+            header = f"{d} ! {quote(desc)} ^mail-{ref}"
+            if movement:
+                name = r["account"]
+                extra[name] = min(d, extra.get(name, d))
+                flag = "!" if other.endswith(":Unclassified") else "*"
+                header = (
+                    f"{d} {flag} {quote(desc)} ^mail-{ref}\n"
+                    f'  source: "T-Bank PDF"\n  time: {quote(r["time"])}\n'
+                    f"  posted: {quote(r['posted'])}"
+                )
             if other not in self.opened:
                 extra[other] = min(d, extra.get(other, d))
             amt = Decimal(r["cents"]) / 100
             parts.append(
-                f"{d} ! {quote(desc)} ^mail-{ref}\n  category: {quote(category)}\n"
+                f"{header}\n  category: {quote(category)}\n"
                 f'  status: "Импорт из почты"\n  document: "{r["document"][:24]}"\n'
                 f"  {r['account']}  {amt:.2f} {cur}\n  {other}  {-amt:.2f} {cur}"
             )
             if cur == "RUB" and merchant(desc):
                 purchases.append((d, -r["cents"], merchant(desc), "mail-" + ref))
         parts.extend(f"{d} open {name}" for name, d in sorted(extra.items()))
+        dates = [r["date"] for r in tx.values() if r.get("movement")]
+        if dates:
+            parts.append(
+                min(dates)
+                + ' query "Т-Банк — пополнения и списания по картам" '
+                + quote(
+                    "SELECT account, number > 0 AS incoming, count(*) AS operations, sum(position) AS movement WHERE account ~ '^(Assets|Liabilities):TBank:' AND entry_meta('source') = 'T-Bank PDF' GROUP BY account, incoming ORDER BY account, incoming"
+                )
+            )
         keys = Counter(
             (r["date"], r["cents"], merchant(r["shop"])) for r in receipts.values()
         )

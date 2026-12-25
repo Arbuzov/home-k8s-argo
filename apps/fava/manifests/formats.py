@@ -161,7 +161,7 @@ def html_text(data):
 
 def pdf_text(data):
     reader = PdfReader(io.BytesIO(data))
-    check(not reader.is_encrypted and len(reader.pages) <= 75, "pdf-locked-or-large")
+    check(not reader.is_encrypted and len(reader.pages) <= 180, "pdf-locked-or-large")
     text = "\n".join(page.extract_text() for page in reader.pages)
     if "Âõîäÿùèé" in text or "ÂÛÏÈÑÊÀ" in text:
         text = text.encode("latin1", "replace").decode("cp1251", "replace")
@@ -263,6 +263,51 @@ def id_xlsx(data):
     closing = bank_money(table[-1][2])
     check(bank_money(bal[1]) + sum(r["cents"] for r in rows) == closing, "xlsx-total")
     return digest(account[1]), bal[2].replace("RUR", "RUB"), rows
+
+
+def t_movement(text):
+    account = re.search(r"Номер лицевого счета:\s*(\d{20})\b", text)
+    period = re.search(r"Движение средств за период с ([\d.]+) по ([\d.]+)", text)
+    total = re.search(
+        r"(?m)^([\d ]+[,.]\d\d) ₽Пополнения:\s*([\d ]+[,.]\d\d) ₽Расходы:", text
+    )
+    check(account and period and total, "movement-header")
+    start, end = map(day, period.groups())
+    check(start <= end and text.count("₽Пополнения:") == 1, "movement-period")
+    body = text[: total.start()]
+    pattern = (
+        r"(?m)^(\d\d\.\d\d\.\d{4})\s+(\d\d:\d\d)\s+"
+        r"(\d\d\.\d\d\.\d{4})\s+\d\d:\d\d\s+"
+        r"([+-][\d ]+[.,]\d\d) ₽ ([+-][\d ]+[.,]\d\d) ₽ "
+    )
+    matches = list(re.finditer(pattern, body))
+    check(
+        matches
+        and len(matches)
+        == len(
+            re.findall(r"(?m)^\d\d\.\d\d\.\d{4}\s+\d\d:\d\d\s+\d\d\.\d\d\.\d{4}", body)
+        ),
+        "movement-layout",
+    )
+    rows = []
+    for i, m in enumerate(matches):
+        stamp = datetime.strptime(m[1] + " " + m[2], "%d.%m.%Y %H:%M")
+        d = stamp.date().isoformat()
+        check(start <= d <= end, "movement-date")
+        value = bank_money(m[5])
+        check(value == bank_money(m[4]), "movement-currency")
+        block = body[m.end() : matches[i + 1].start() if i + 1 < len(matches) else None]
+        desc = clean(block.split("АО «ТБанк» универсальная лицензия")[0])
+        check(re.search(r"\s(?:\d{4}|—)$", desc), "movement-card")
+        desc = re.sub(r"\s(?:\d{4}|—)$", "", desc)
+        desc = re.sub(r"\+?\d{7,}", "…", desc)
+        rows.append(dict(row(d, value, desc), time=m[2], posted=day(m[3])))
+    check(
+        sum(r["cents"] for r in rows if r["cents"] > 0) == bank_money(total[1])
+        and sum(-r["cents"] for r in rows if r["cents"] < 0) == bank_money(total[2]),
+        "movement-total",
+    )
+    return digest("movement:" + account[1]), rows, (start, end)
 
 
 def t_csv(data):
