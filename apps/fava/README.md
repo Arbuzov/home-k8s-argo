@@ -66,8 +66,26 @@ a Kubernetes API token.
 
 Each run processes up to 40 messages. A seven-day lookback protects against
 late delivery. Message and file hashes suppress replays. The importer accepts
-supported IDBank PDF and XLSX statements, T-Bank CSV exports and itemized
-fiscal mail. It checks statement totals where available. For each account the
+supported IDBank PDF and XLSX statements, T-Bank CSV and RUB movement PDF
+exports, and itemized fiscal mail. It checks statement totals where available.
+
+For card PDFs, add the exact authenticated sender to the private bank list and
+map SHA-256 of the UTF-8 string `movement:` followed by the twenty account digits
+to a dedicated RUB account in `movement_accounts`. Use one unique account per
+mapping, with one component between Assets:TBank or Liabilities:TBank and
+the RUB suffix, outside the baseline. Keep
+the mapping stable. The importer verifies both signed totals and preserves
+repeated payments within a minute. It rejects conflicting overlaps in either
+order for completed days. A statement issued on the final day may include
+only part of that day. Later statements can add rows for it. Use the
+saved card turnover query to compare each side against the bank. Dates are
+operation dates. The query shows both totals as positive amounts. In the
+journal a credit card purchase credits the liability (negative posting)
+and debits expenses. Cash withdrawals and transfers post to clearing, while card
+purchases and refunds affect expenses. Movements exclude opening balances.
+PDF extraction is limited to 180 pages and the existing attachment size cap.
+
+For the remaining formats the
 importer compares signed amounts, posting dates and occurrence counts. Nearby
 dates with equal amounts or increased multiplicity require reconciliation.
 Equal amounts on the same day across separate statements may also need manual
