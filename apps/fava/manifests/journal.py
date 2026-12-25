@@ -189,10 +189,14 @@ class Ledger:
         for old in self.state["transactions"].values():
             if old["account"] == account:
                 check(old.get("movement"), "mixed-account-sources")
-                previous.setdefault(identity(old), Counter())[old["description"]] += 1
+                previous.setdefault(identity(old), Counter())[
+                    old["description"], old["posted"]
+                ] += 1
         batch = {}
-        start, end = period
+        start, end, partial = period
         today = datetime.now(timezone(timedelta(hours=3))).date().isoformat()
+        check(start <= end <= today, "future-movement")
+        coverage = self.state.get("movement_coverage", {}).get(account, [])
         for r in rows:
             check(r["date"] <= today, "future-movement")
             self.category_account(r["description"], "RUB", r["date"], True)
@@ -205,10 +209,14 @@ class Ledger:
         for key, group in batch.items():
             if key in previous:
                 check(
-                    Counter(r["description"] for r in group) == previous[key],
+                    Counter((r["description"], r["posted"]) for r in group)
+                    == previous[key],
                     "ambiguous-movement",
                 )
                 continue
+            check(
+                not any(lo <= key[0] <= hi for lo, hi in coverage), "conflicting-period"
+            )
             for n, r in enumerate(group):
                 ref = digest(json.dumps([account, key, n]))[:24]
                 check(
@@ -218,6 +226,15 @@ class Ledger:
                 additions[ref] = dict(
                     r, account=account, currency="RUB", movement=True, document=doc
                 )
+        through = (
+            (date.fromisoformat(end) - timedelta(days=1)).isoformat()
+            if partial
+            else end
+        )
+        if start <= through and [start, through] not in coverage:
+            self.state.setdefault("movement_coverage", {}).setdefault(
+                account, []
+            ).append([start, through])
         self.state["transactions"].update(additions)
         return "added" if additions else "overlap"
 
@@ -330,7 +347,7 @@ class Ledger:
                 min(dates)
                 + ' query "Т-Банк — пополнения и списания по картам" '
                 + quote(
-                    "SELECT account, number > 0 AS incoming, count(*) AS operations, sum(position) AS movement WHERE account ~ '^(Assets|Liabilities):TBank:' AND entry_meta('source') = 'T-Bank PDF' GROUP BY account, incoming ORDER BY account, incoming"
+                    "SELECT account, number > 0 AS incoming, count(*) AS operations, sum(abs(number)) AS rub WHERE account ~ '^(Assets|Liabilities):TBank:' AND entry_meta('source') = 'T-Bank PDF' GROUP BY account, incoming ORDER BY account, incoming"
                 )
             )
         keys = Counter(

@@ -162,7 +162,14 @@ def html_text(data):
 def pdf_text(data):
     reader = PdfReader(io.BytesIO(data))
     check(not reader.is_encrypted and len(reader.pages) <= 180, "pdf-locked-or-large")
-    text = "\n".join(page.extract_text() for page in reader.pages)
+    pages = []
+    remaining = 2000000
+    for page in reader.pages:
+        content = page.extract_text()
+        remaining -= len(content)
+        check(remaining >= 0, "pdf-text-limit")
+        pages.append(content)
+    text = "\n".join(pages)
     if "Âõîäÿùèé" in text or "ÂÛÏÈÑÊÀ" in text:
         text = text.encode("latin1", "replace").decode("cp1251", "replace")
     return text
@@ -266,6 +273,7 @@ def id_xlsx(data):
 
 
 def t_movement(text):
+    text = text.replace("\xa0", " ").replace("\u202f", " ")
     account = re.search(r"Номер лицевого счета:\s*(\d{20})\b", text)
     period = re.search(r"Движение средств за период с ([\d.]+) по ([\d.]+)", text)
     total = re.search(
@@ -307,7 +315,9 @@ def t_movement(text):
         and sum(-r["cents"] for r in rows if r["cents"] < 0) == bank_money(total[2]),
         "movement-total",
     )
-    return digest("movement:" + account[1]), rows, (start, end)
+    issued = re.search(r"(?m)^(\d\d\.\d\d\.\d{4})$", text[: account.start()])
+    partial = bool(issued and day(issued[1]) == end)
+    return digest("movement:" + account[1]), rows, (start, end, partial)
 
 
 def t_csv(data):

@@ -161,9 +161,36 @@ class SyncTest(unittest.TestCase):
             self.ledger.movement(account_hash, rows[1:], "incomplete", period)
         with self.assertRaisesRegex(Review, "incomplete-movement"):
             self.ledger.movement(account_hash, rows[:2], "missing-credit", period)
+        with self.assertRaisesRegex(Review, "conflicting-period"):
+            self.ledger.movement(
+                account_hash, rows + [dict(rows[0], time="10:02")], "extra", period
+            )
+        with self.assertRaisesRegex(Review, "ambiguous-movement"):
+            self.ledger.movement(
+                account_hash,
+                [dict(rows[0], posted="2020-01-04"), *rows[1:]],
+                "revised",
+                period,
+            )
+        later = dict(rows[0], date="2020-02-01", posted="2020-02-01")
+        self.assertEqual(
+            self.ledger.movement(
+                account_hash, [later], "next", ("2020-02-01", "2020-02-01", True)
+            ),
+            "added",
+        )
+        self.assertEqual(
+            self.ledger.movement(
+                account_hash,
+                [later, dict(later, time="10:04")],
+                "complete",
+                ("2020-02-01", "2020-02-01", False),
+            ),
+            "added",
+        )
         with self.assertRaisesRegex(Review, "movement-total"):
             t_movement(doc.replace("10,00 ₽", "11,00 ₽"))
-        self.assertEqual(self.ledger.publish()["transactions"], 4)
+        self.assertEqual(self.ledger.publish()["transactions"], 6)
 
     def test_sender_and_storage(self):
         reordered = Mail().message("a")

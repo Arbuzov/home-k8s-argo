@@ -72,11 +72,16 @@ exports, and itemized fiscal mail. It checks statement totals where available.
 For card PDFs, add the exact authenticated sender to the private bank list and
 map SHA-256 of the UTF-8 string `movement:` followed by the twenty account digits
 to a dedicated RUB account in `movement_accounts`. Use one unique account per
-mapping, under Assets:TBank or Liabilities:TBank, outside the baseline. Keep
+mapping, with one component between Assets:TBank or Liabilities:TBank and
+the RUB suffix, outside the baseline. Keep
 the mapping stable. The importer verifies both signed totals and preserves
-repeated payments within a minute. It rejects conflicting overlaps. Use the
+repeated payments within a minute. It rejects conflicting overlaps in either
+order for completed days. A statement issued on the final day may include
+only part of that day. Later statements can add rows for it. Use the
 saved card turnover query to compare each side against the bank. Dates are
-operation dates. Cash withdrawals and transfers post to clearing, while card
+operation dates. The query shows both totals as positive amounts. In the
+journal a credit card purchase credits the liability (negative posting)
+and debits expenses. Cash withdrawals and transfers post to clearing, while card
 purchases and refunds affect expenses. Movements exclude opening balances.
 PDF extraction is limited to 180 pages and the existing attachment size cap.
 
