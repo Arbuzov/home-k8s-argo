@@ -104,6 +104,20 @@ the index and journal. Messages over the whole-response limit go to review.
 Fiscal identifiers deduplicate final receipts. Returns carry negative quantities
 and amounts. Advances are skipped. Item events are separate from monetary
 postings. A bank reference requires a unique merchant, date and amount match.
+Every publish repeats matching across the whole journal, including late
+statements and refunds. Receipt items expose `reconciliation` as `matched`,
+`unknown-shop`, `no-operation` or `ambiguous`. Only matched items have a
+nonempty `bank_ref`. A second candidate on either side removes the link.
+
+Keep merchant configuration in the private source JSON. Optional `bank_shops`
+maps individual terminal aliases (literal text delimited by non-alphanumeric
+characters) to exact receipt domains. For receipts without a domain,
+`issuer_shops` maps the SHA-256 hex digest of UTF-8 `inn:<digits>` to the
+verified domain. Only a single distinct INN is accepted. Historical receipts
+can use `receipt_issuers`, keyed by full receipt digest with the issuer digest
+as value, after verifying the original receipt. These digests remain private.
+Aliases affect links only, preserving bank amounts and account categories.
+
 The importer validates the complete journal before replacing the published file.
 Verify the owner's session, transaction count, item count and zero ledger errors
 after deployment. Run tests from this directory with the locked dependencies.

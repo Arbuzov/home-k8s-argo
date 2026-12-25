@@ -1,6 +1,6 @@
 """Build a verified journal from one immutable baseline and an import index."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import json
@@ -91,6 +91,24 @@ def merchant(s):
             return name
 
 
+def bank_shop(description, aliases):
+    if re.search(
+        r"\b(перевод|transfer|комиссия|пополнение|кэшбэк)\b", description, re.I
+    ):
+        return None
+    shops = {
+        shop
+        for token, shop in aliases.items()
+        if token
+        and re.search(
+            r"(?<![^\W_])" + re.escape(token) + r"(?![^\W_])", description, re.I
+        )
+    }
+    if len(shops) == 1:
+        return shops.pop()
+    return None
+
+
 class Ledger:
     def __init__(self, base, sources, root):
         self.base = base
@@ -122,9 +140,19 @@ class Ledger:
         }
         self.baseline = Counter()
         self.details = Counter()
+        self.aliases = {
+            "вкусвилл": "vkusvill.ru",
+            "vkusvill": "vkusvill.ru",
+            "самокат": "samokat.ru",
+            "умный ритейл": "samokat.ru",
+            "samokat": "samokat.ru",
+            **sources.get("bank_shops", {}),
+        }
         self.purchases = []
+        self.baseline_links = Counter()
         for t in entries:
             if isinstance(t, Transaction):
+                self.baseline_links.update(t.links)
                 check(len(t.postings) == 2, "baseline-postings")
                 p = t.postings[0]
                 check(
@@ -136,13 +164,13 @@ class Ledger:
                 key = (p.account, t.date.isoformat(), int(p.units.number * 100))
                 self.baseline[key] += 1
                 self.details[key, clean(t.narration).casefold()] += 1
-                if p.units.currency == "RUB" and merchant(t.narration):
+                if p.units.currency == "RUB":
                     self.purchases.append(
                         (
                             key[1],
                             -key[2],
-                            merchant(t.narration),
-                            next(iter(t.links), ""),
+                            bank_shop(t.narration, self.aliases),
+                            next(iter(t.links)) if len(t.links) == 1 else "",
                         )
                     )
         check(self.baseline, "empty-baseline")
@@ -305,10 +333,57 @@ class Ledger:
         old = self.state["receipts"].get(r["id"])
         if old:
             check(old == r, "conflicting-receipt")
+        else:
+            check(r["date"] <= date.today().isoformat(), "future-receipt")
+        if r["shop"] == "ОФД":
+            inns = set(re.findall(r"\bИНН[: №]*(\d{10}|\d{12})\b", clean(text), re.I))
+            if len(inns) == 1:
+                issuer = digest("inn:" + inns.pop())
+                check(self.issuer(r["id"]) in (None, issuer), "conflicting-issuer")
+                self.state.setdefault("issuers", {})[r["id"]] = issuer
+        if old:
             return "known"
-        check(r["date"] <= date.today().isoformat(), "future-receipt")
         self.state["receipts"][r["id"]] = r
         return "receipt"
+
+    def issuer(self, ref):
+        observed = self.state.get("issuers", {}).get(ref)
+        historical = self.sources.get("receipt_issuers", {}).get(ref)
+        if observed and historical and observed != historical:
+            return ""
+        return observed or historical
+
+    def receipt_shop(self, ref, r):
+        if r["shop"] != "ОФД":
+            return r["shop"]
+        issuer = self.issuer(ref)
+        if issuer:
+            return self.sources.get("issuer_shops", {}).get(issuer, "ОФД")
+        return "ОФД"
+
+    def reconcile(self, purchases):
+        bank = defaultdict(list)
+        refs = self.baseline_links.copy()
+        refs.update("mail-" + ref for ref in self.state["transactions"])
+        for day, cents, shop, link in purchases:
+            if shop:
+                bank[day, cents, shop].append(link)
+        keys = {
+            ref: (r["date"], r["cents"], self.receipt_shop(ref, r))
+            for ref, r in self.state["receipts"].items()
+        }
+        counts = Counter(keys.values())
+        for ref, key in keys.items():
+            links = bank.get(key, [])
+            shop = key[2]
+            if shop == "ОФД" or shop not in self.aliases.values():
+                yield ref, shop, "", "unknown-shop"
+            elif not links:
+                yield ref, shop, "", "no-operation"
+            elif counts[key] == len(links) == 1 and links[0] and refs[links[0]] == 1:
+                yield ref, shop, links[0], "matched"
+            else:
+                yield ref, shop, "", "ambiguous"
 
     def render(self):
         tx = self.state["transactions"]
@@ -338,8 +413,12 @@ class Ledger:
                 f'  status: "Импорт из почты"\n  document: "{r["document"][:24]}"\n'
                 f"  {r['account']}  {amt:.2f} {cur}\n  {other}  {-amt:.2f} {cur}"
             )
-            if cur == "RUB" and merchant(desc):
-                purchases.append((d, -r["cents"], merchant(desc), "mail-" + ref))
+            if cur == "RUB" and (
+                not movement
+                or desc.startswith(("Оплата ", "Возврат ", "Отмена операции оплаты"))
+            ):
+                shop = bank_shop(desc, self.aliases)
+                purchases.append((d, -r["cents"], shop, "mail-" + ref))
         parts.extend(f"{d} open {name}" for name, d in sorted(extra.items()))
         dates = [r["date"] for r in tx.values() if r.get("movement")]
         if dates:
@@ -350,21 +429,17 @@ class Ledger:
                     "SELECT account, number > 0 AS incoming, count(*) AS operations, sum(abs(number)) AS rub WHERE account ~ '^(Assets|Liabilities):TBank:' AND entry_meta('source') = 'T-Bank PDF' GROUP BY account, incoming ORDER BY account, incoming"
                 )
             )
-        keys = Counter(
-            (r["date"], r["cents"], merchant(r["shop"])) for r in receipts.values()
-        )
         n = 0
-        for ref, r in sorted(receipts.items()):
-            key = (r["date"], r["cents"], merchant(r["shop"]))
-            matches = [p[3] for p in purchases if p[:3] == key]
-            match = matches[0] if key[2] and keys[key] == len(matches) == 1 else ""
+        for ref, shop, match, status in sorted(self.reconcile(purchases)):
+            r = receipts[ref]
             for line in r["items"]:
                 n += 1
                 rub = Decimal(line["cents"]) / 100
-                desc = f"{r['shop']} · {line['product']} · {line['quantity']} {line['unit']} · {rub:.2f} RUB"
+                desc = f"{shop} · {line['product']} · {line['quantity']} {line['unit']} · {rub:.2f} RUB"
                 parts.append(
                     f'{r["date"]} event "receipt-item" {quote(desc)}\n'
-                    f'  receipt: "{ref[:24]}"\n  shop: {quote(r["shop"])}\n'
+                    f'  receipt: "{ref[:24]}"\n  shop: {quote(shop)}\n'
+                    f'  reconciliation: "{status}"\n'
                     f"  product: {quote(line['product'])}\n  unit: {quote(line['unit'])}\n"
                     f"  quantity: {line['quantity']}\n  rub: {rub:.2f}\n  bank_ref: {quote(match)}"
                 )
