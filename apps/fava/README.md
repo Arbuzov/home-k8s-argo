@@ -113,10 +113,14 @@ Keep merchant configuration in the private source JSON. Optional `bank_shops`
 maps individual terminal aliases (literal text delimited by non-alphanumeric
 characters) to exact receipt domains. For receipts without a domain,
 `issuer_shops` maps the SHA-256 hex digest of UTF-8 `inn:<digits>` to the
-verified domain. Only a single distinct INN is accepted. Historical receipts
+verified domain. For automatic recognition, `issuer_names` maps the same
+digest to a verified seller name. Require the name directly before the sole
+INN in the receipt and as the seller in the dated email subject. Historical receipts
 can use `receipt_issuers`, keyed by full receipt digest with the issuer digest
 as value, after verifying the original receipt. These digests remain private.
-Aliases affect links only, preserving bank amounts and account categories.
+The published shop displays the verified domain. The raw receipt, bank amounts
+and account categories are preserved. Multiple possible shops for the same
+bank payment block matching for every candidate.
 
 The importer validates the complete journal before replacing the published file.
 Verify the owner's session, transaction count, item count and zero ledger errors

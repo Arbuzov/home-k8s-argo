@@ -154,7 +154,7 @@ def process(ledger, msg, ref):
         check(len(text) < 3500000, "oversize")
         if part.get_content_type() == "text/html":
             text = html_text(text)
-        return ledger.ticket(text)
+        return ledger.ticket(text, str(msg.get("Subject", "")))
     results = []
     for i, part in enumerate(msg.walk()):
         if not (part.get_filename() or "").lower().endswith((".pdf", ".csv", ".xlsx")):

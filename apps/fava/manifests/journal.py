@@ -91,12 +91,12 @@ def merchant(s):
             return name
 
 
-def bank_shop(description, aliases):
+def bank_shops(description, aliases):
     if re.search(
         r"\b(перевод|transfer|комиссия|пополнение|кэшбэк)\b", description, re.I
     ):
-        return None
-    shops = {
+        return set()
+    return {
         shop
         for token, shop in aliases.items()
         if token
@@ -104,9 +104,6 @@ def bank_shop(description, aliases):
             r"(?<![^\W_])" + re.escape(token) + r"(?![^\W_])", description, re.I
         )
     }
-    if len(shops) == 1:
-        return shops.pop()
-    return None
 
 
 class Ledger:
@@ -140,6 +137,17 @@ class Ledger:
         }
         self.baseline = Counter()
         self.details = Counter()
+        for name in ("bank_shops", "receipt_issuers", "issuer_shops", "issuer_names"):
+            mapping = sources.get(name, {})
+            check(
+                isinstance(mapping, dict)
+                and all(
+                    isinstance(x, str) and x.strip()
+                    for pair in mapping.items()
+                    for x in pair
+                ),
+                "invalid-" + name,
+            )
         self.aliases = {
             "вкусвилл": "vkusvill.ru",
             "vkusvill": "vkusvill.ru",
@@ -169,7 +177,7 @@ class Ledger:
                         (
                             key[1],
                             -key[2],
-                            bank_shop(t.narration, self.aliases),
+                            bank_shops(t.narration, self.aliases),
                             next(iter(t.links)) if len(t.links) == 1 else "",
                         )
                     )
@@ -328,7 +336,7 @@ class Ledger:
         self.state["transactions"].update(additions)
         return "added" if additions else "overlap"
 
-    def ticket(self, text):
+    def ticket(self, text, subject=""):
         r = receipt(text)
         old = self.state["receipts"].get(r["id"])
         if old:
@@ -336,15 +344,32 @@ class Ledger:
         else:
             check(r["date"] <= date.today().isoformat(), "future-receipt")
         if r["shop"] == "ОФД":
-            inns = set(re.findall(r"\bИНН[: №]*(\d{10}|\d{12})\b", clean(text), re.I))
-            if len(inns) == 1:
-                issuer = digest("inn:" + inns.pop())
+            issuer = self.verified_issuer(clean(text), clean(subject))
+            if issuer:
                 check(self.issuer(r["id"]) in (None, issuer), "conflicting-issuer")
                 self.state.setdefault("issuers", {})[r["id"]] = issuer
         if old:
             return "known"
         self.state["receipts"][r["id"]] = r
         return "receipt"
+
+    def verified_issuer(self, text, subject):
+        matches = list(re.finditer(r"\bИНН[: №]*(\d{10}|\d{12})\b", text, re.I))
+        if len(matches) != 1:
+            return None
+        field = matches[0]
+        issuer = digest("inn:" + field[1])
+        name = self.sources.get("issuer_names", {}).get(issuer)
+        if not name:
+            return None
+        seller = re.escape(clean(name))
+        if re.fullmatch(
+            rf"\W*{seller} \d{{1,2}}\.\d{{1,2}}\.\d{{2,4}} \d{{1,2}}:\d{{2}}",
+            subject,
+            re.I,
+        ) and re.search(rf"(?<!\w){seller} $", text[: field.start()], re.I):
+            return issuer
+        return None
 
     def issuer(self, ref):
         observed = self.state.get("issuers", {}).get(ref)
@@ -365,9 +390,9 @@ class Ledger:
         bank = defaultdict(list)
         refs = self.baseline_links.copy()
         refs.update("mail-" + ref for ref in self.state["transactions"])
-        for day, cents, shop, link in purchases:
-            if shop:
-                bank[day, cents, shop].append(link)
+        for day, cents, shops, link in purchases:
+            for shop in shops:
+                bank[day, cents, shop].append(link if len(shops) == 1 else "")
         keys = {
             ref: (r["date"], r["cents"], self.receipt_shop(ref, r))
             for ref, r in self.state["receipts"].items()
@@ -417,8 +442,8 @@ class Ledger:
                 not movement
                 or desc.startswith(("Оплата ", "Возврат ", "Отмена операции оплаты"))
             ):
-                shop = bank_shop(desc, self.aliases)
-                purchases.append((d, -r["cents"], shop, "mail-" + ref))
+                shops = bank_shops(desc, self.aliases)
+                purchases.append((d, -r["cents"], shops, "mail-" + ref))
         parts.extend(f"{d} open {name}" for name, d in sorted(extra.items()))
         dates = [r["date"] for r in tx.values() if r.get("movement")]
         if dates:
