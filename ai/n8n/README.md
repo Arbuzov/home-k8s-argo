@@ -1,7 +1,44 @@
 # n8n
 
-Workflow automation, backed by a co-deployed Postgres 15 + Redis. The
+Workflow automation, backed by CloudNativePG (PostgreSQL 17) and Redis. The
 chart is `8gears/n8n` from the 8gears OCI registry.
+
+## n8n 3 and PostgreSQL 17
+
+The `n8n-db` Application owns two separate clusters. The live endpoint is
+`n8n-pg17-rw`. The hibernated `n8n-pg` retains the PostgreSQL 15 data at
+cutover. Keep the old cluster and its PVC until the rollback window closes.
+Removing its manifest triggers Argo CD pruning.
+
+Before bootstrapping `n8n-pg17`, provision the `n8n-pg17-login` basic-auth
+Secret in the n8n namespace with username `n8n` and the password already in
+`postgres-n8n`. Keep the original encryption key. The database backup job
+uses `n8n-pg17-superuser` and a PostgreSQL 17 client.
+
+Upgrade the database and application in a maintenance window. Hold Argo CD
+auto-sync on the parent and children, pause backups, stop incoming work,
+drain the queue and stop all n8n processes before the final dump. Restore
+into the empty PostgreSQL 17 database and verify counts, ownership and
+credential access. Validate 2.50.20 before starting 3.7.6. Only enable the
+new manifests after verifying the new database. Syncing both Applications
+alone does not migrate data. Start main before worker and webhook, then
+resume backups and reconciliation. Keep the export job on the same version.
+
+To roll back, stop writers first. Preserve any new data and account for
+changes since cutover before restoring a matching pre-upgrade database,
+user directory and encryption key. To return to 15, wake the old cluster
+and wait for readiness before switching **all** database references back,
+including both backup jobs and the superuser Secret. Use the matching
+application version. Reverting an image alone cannot undo migrations.
+
+All three processes import the main ConfigMap. Set queue mode there so
+scheduled and manual runs reach the same worker as webhook executions.
+The worker limit increases to 768 MiB for this load. Keep the previous
+300-second Code task timeout instead of the new 60-second default.
+Keep filesystem storage for binary data. Every process mounts the same
+PVC at `/home/node/.n8n` on worker-3. Back up that volume separately
+from the database. The export job runs on worker-3 to reuse the exact
+application image already cached on the node.
 
 ## Landing page
 
@@ -17,8 +54,8 @@ adding an Ingress to `extraManifests` would restart the single worker.
 
 ## Required out-of-band secrets
 
-Two Secrets must exist in the `n8n` namespace **before** the Application
-syncs (otherwise the pods will fail with missing-env errors):
+In addition to the database bootstrap Secret above, two Secrets must exist
+in the `n8n` namespace **before** the Application syncs.
 
 ```sh
 # 1. n8n encryption key — used to encrypt credentials at rest.
@@ -30,8 +67,8 @@ kubectl -n n8n create secret generic n8n-secrets \
 #    one the running pods already use, or every stored credential in the DB
 #    becomes undecryptable. See "Migrating to this layout" below.
 
-# 2. Postgres credentials — consumed by both the postgres container
-#    (POSTGRES_*) and the n8n main process (DB_POSTGRESDB_PASSWORD).
+# 2. Postgres credentials — used for database bootstrap
+#    and by n8n (DB_POSTGRESDB_PASSWORD).
 kubectl -n n8n create secret generic postgres-n8n \
   --from-literal=POSTGRES_DB=n8n \
   --from-literal=POSTGRES_USER=n8n \
@@ -46,8 +83,7 @@ so do it manually here).
 
 - The Postgres `Secret` is **not** rendered by the chart anymore (the old
   inline `extraManifests` Secret was removed to avoid leaking the
-  password into git). Postgres still picks up `POSTGRES_DB/USER/PASSWORD`
-  via `secretKeyRef`.
+  password into git). n8n reads the password via `secretKeyRef`.
 - `N8N_ENCRYPTION_KEY` is referenced by all three n8n tiers
   (`main`, `worker`, `webhook`) via `extraEnv.valueFrom.secretKeyRef`.
 - `DB_POSTGRESDB_PASSWORD` overrides `db.postgresdb.password` from the
@@ -108,7 +144,7 @@ Operational tuning on the Postgres Deployment:
   so it's not OOMKilled at 512Mi and is evicted last under node memory
   pressure.
 
-## CloudNativePG migration (2026-07)
+## Historical CloudNativePG migration (2026-07)
 
 The DB is being moved off the hand-rolled `postgres-n8n` Deployment (above)
 onto a **CloudNativePG** `Cluster` (`n8n-pg`; operator in `cnpg-system`). n8n
@@ -183,7 +219,7 @@ them before this Application first syncs on a fresh cluster. Removing the old
 `postgres-n8n` Deployment/Service is a later follow-up, once the CNPG DB has
 soaked.
 
-## Migrating / registering (one-time)
+## Historical registration (one-time)
 
 The live `n8n` Argo Application predated this repo: its Helm values were
 inline and hand-edited (plaintext secrets). Registering the `ai` app-of-apps
@@ -220,9 +256,9 @@ retry/wait because Postgres on CIFS can be mid-restart. The `n8n-backup`
 (export) job sets
 `enableServiceLinks: false` — its own `N8N_PORT` config clashes with the
 legacy service-link env k8s would otherwise inject for the `n8n` Service. The
-`n8n-db-backup` job is pinned to kube-master (Postgres + the `postgres:15`
-image are local there). Since 2026-09-15 it dumps as the CNPG superuser
-(`n8n-pg-superuser`) under `bash -o pipefail`, and replaces the day's file only
+`n8n-db-backup` job is pinned to kube-master. It uses `postgres:17.12` and
+the CNPG superuser (`n8n-pg17-superuser`) under `bash -o pipefail`,
+and replaces the day's file only
 after the `dump complete` footer is found. The old `sh -e` pipeline exited 0 on a
 failed `pg_dump`, which silently emptied vikunja's backups for five weeks. See
 [`apps/vikunja/README.md`](../../apps/vikunja/README.md) → *Nightly dump was silently empty*.
@@ -261,7 +297,7 @@ n8n import:workflow --separate --input=/backup/workflows-YYYY-MM-DD.json
 n8n import:credentials --input=/backup/credentials-YYYY-MM-DD.json
 
 # Full restore (users + everything) — into an EMPTY database:
-gunzip -c /backup/db-YYYY-MM-DD.sql.gz | psql -h n8n-pg-rw -U n8n -d n8n
+gunzip -c /backup/db-YYYY-MM-DD.sql.gz | psql -h n8n-pg17-rw -U n8n -d n8n
 ```
 
 ## `.n8n` and the build cache moved off the SD card (2026-09-16)
