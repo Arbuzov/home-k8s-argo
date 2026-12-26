@@ -16,7 +16,7 @@ spec:
       values: |
         image:
           repository: n8nio/n8n
-          tag: 2.18.4
+          tag: 3.7.6
         db:
           type: postgresdb
           logging:
@@ -30,11 +30,11 @@ spec:
               memory: "384Mi"
               cpu: "200m"
             limits:
-              memory: "512Mi"
+              memory: "768Mi"
               cpu: "800m"
           extraEnv: &extraEnv
-            N8N_RUNNERS_ENABLED:
-              value: "true"
+            N8N_RUNNERS_TASK_TIMEOUT:
+              value: "300"
             N8N_USER_FOLDER:
               value: /home/node
             N8N_PORT:
@@ -75,7 +75,6 @@ spec:
             runAsNonRoot: true
         webhook:
           config:
-            executions_mode: queue
             queue:
               health:
                 check:
@@ -122,10 +121,12 @@ spec:
               memory: "1536Mi"
               cpu: "1500m"
           config:
+            executions_mode: queue
+            n8n_default_binary_data_mode: filesystem
             db:
               type: postgresdb
               postgresdb:
-                host: n8n-pg-rw
+                host: n8n-pg17-rw
                 port: 5432
                 database: n8n
                 user: n8n
@@ -164,16 +165,14 @@ spec:
               value: '5678'
             N8N_PROXY_HOPS:
               value: '3'
-            N8N_RUNNERS_ENABLED:
-              value: "true"
+            N8N_RUNNERS_TASK_TIMEOUT:
+              value: "300"
             N8N_PROTOCOL:
               value: https
             N8N_SKIP_WEBHOOK_ORIGIN_CHECK:
               value: "true"
             N8N_DISABLE_PRODUCTION_MAIN_PROCESS:
               value: "true"
-            NODE_ENV:
-              value: development
           persistence:
             enabled: true
             storageClass: local-path
@@ -352,13 +351,15 @@ spec:
                     spec:
                       restartPolicy: Never
                       enableServiceLinks: false
+                      nodeSelector:
+                        kubernetes.io/hostname: kube-worker-3
                       securityContext:
                         runAsUser: 999
                         runAsGroup: 999
                         fsGroup: 999
                       containers:
                         - name: export
-                          image: n8nio/n8n:2.18.4
+                          image: n8nio/n8n:3.7.6
                           imagePullPolicy: IfNotPresent
                           env:
                             - name: N8N_USER_FOLDER
@@ -366,7 +367,7 @@ spec:
                             - name: DB_TYPE
                               value: postgresdb
                             - name: DB_POSTGRESDB_HOST
-                              value: n8n-pg-rw
+                              value: n8n-pg17-rw
                             - name: DB_POSTGRESDB_PORT
                               value: "5432"
                             - name: DB_POSTGRESDB_DATABASE
@@ -429,18 +430,18 @@ spec:
                         fsGroup: 999
                       containers:
                         - name: pgdump
-                          image: postgres:15
+                          image: postgres:17.12
                           imagePullPolicy: IfNotPresent
                           env:
                             - name: PGUSER
                               valueFrom:
                                 secretKeyRef:
-                                  name: n8n-pg-superuser
+                                  name: n8n-pg17-superuser
                                   key: username
                             - name: PGPASSWORD
                               valueFrom:
                                 secretKeyRef:
-                                  name: n8n-pg-superuser
+                                  name: n8n-pg17-superuser
                                   key: password
                           command:
                             - bash
@@ -449,11 +450,11 @@ spec:
                               set -euo pipefail
                               ts=$(date +%F)
                               i=0
-                              until pg_isready -h n8n-pg-rw -d n8n; do
+                              until pg_isready -h n8n-pg17-rw -d n8n; do
                                 i=$((i+1)); [ $i -ge 60 ] && { echo "db never ready"; exit 1; }
                                 echo "waiting for db ($i)"; sleep 5
                               done
-                              pg_dump -h n8n-pg-rw -d n8n | gzip -c > /backup/db-$ts.sql.gz.tmp
+                              pg_dump -h n8n-pg17-rw -d n8n | gzip -c > /backup/db-$ts.sql.gz.tmp
                               zcat /backup/db-$ts.sql.gz.tmp | tail -n 10 | grep -q 'PostgreSQL database dump complete'
                               mv /backup/db-$ts.sql.gz.tmp /backup/db-$ts.sql.gz
                               find /backup -name 'db-*.sql.gz' -mtime +14 -delete
