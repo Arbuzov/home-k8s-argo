@@ -1,0 +1,41 @@
+name: n8n owner sign-in
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ai/n8n/**
+      - .github/workflows/n8n-owner-login.yml
+  push:
+    branches: [main]
+    paths:
+      - ai/n8n/**
+      - .github/workflows/n8n-owner-login.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: n8n-login-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  owner-login:
+    name: Google sign-in and password fallback
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check login state and fallback
+        run: node --test ai/n8n/tests/owner-login.test.cjs
+      - name: Install browser and test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/owner-login"
+          source "$RUNNER_TEMP/owner-login/bin/activate"
+          pip install -r ai/n8n/tests/requirements.txt
+          python -m playwright install --with-deps --only-shell chromium
+      - name: Sign in to the candidate n8n image
+        run: "$RUNNER_TEMP/owner-login/bin/python -u ai/n8n/tests/owner_login.py"
