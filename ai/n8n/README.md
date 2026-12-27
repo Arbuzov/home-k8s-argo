@@ -110,13 +110,48 @@ and the existing Personal redirect.
    `/auth/oidc/login` to the expected issuer's authorization endpoint,
    rejection of a callback without state, and both login methods.
    Confirm the owner can still open Personal and no new person was created.
-   Recheck on an isolated instance before version upgrades. The hook uses
+   Use the upgrade checks below before changing versions. The hook uses
    n8n's internal `PersonRepository`, `MfaService` and `AuthService`.
 
-To disable SSO, remove the hook environment variables and the
-`owner-sso` mount and volume from main, then sync and verify password
+To disable SSO, remove the PostSync check, hook environment variables
+and `owner-sso` mount and volume from main, then sync and verify password
 login before removing the ConfigMap. Disabling the provider alone does
 not revoke existing n8n sessions.
+
+### Automated sign-in checks on upgrades
+
+Before merging an upgrade, wait for [n8n owner sign-in](../../.github/workflows/n8n-owner-login.yml)
+to pass. It runs for pull requests and pushes to `main` touching
+`ai/n8n/` or the workflow itself. Use **Run workflow** to repeat it.
+The check reports a status on the PR. Branch protection is separate.
+
+The [integration test](tests/owner_login.py) starts the image from the
+Application on an ARM64 Linux runner with disposable SQLite storage. It
+reads the hook settings and Secret key mapping from Helm values. A local
+HTTPS [test issuer](tests/provider.py) supplies temporary credentials and
+signed ID tokens. Chromium clicks the Google button in the real editor.
+The test checks PKCE, the existing owner's session and access to workflows,
+denials for incorrect identity or token claims, and the password fallback.
+It needs no Google account, cluster access or repository secrets.
+
+After a full sync of the `n8n` Application, Argo CD runs
+`n8n-owner-login-check` against the live editor service. It checks the
+sign-in script, rejection of a callback without state, and the Google
+authorization URL, callback, scopes, PKCE and secure cookie. It stops
+before following the redirect. The expected callback is the URL registered
+in Google, independent of the editor's base URL. Only an interactive login can confirm the
+real Google account, consent screen, client secret and external ingress.
+Repeat that check after changing Google credentials or the public URL.
+
+A failed PostSync check marks the sync as failed and keeps the Job for
+diagnosis. It does not roll back the database or stop the running editor.
+Use the password form and inspect the failed pod and editor logs. After
+fixing the cause, run a full sync to retry. Successful Jobs are deleted.
+
+```sh
+kubectl --context kubernetes-local -n n8n logs -l job-name=n8n-owner-login-check --prefix
+kubectl --context kubernetes-local -n n8n logs deploy/n8n | grep -F '[owner-sso]'
+```
 
 ## Required out-of-band secrets
 

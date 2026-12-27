@@ -1,0 +1,4 @@
+cryptography==51.0.1
+playwright==1.66.1
+PyJWT==2.15.1
+PyYAML==6.0.5
