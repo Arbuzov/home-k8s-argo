@@ -141,6 +141,42 @@ spec:
           extraEnv:
             N8N_USER_FOLDER:
               value: /home/node
+            EXTERNAL_HOOK_FILES:
+              value: /opt/n8n-owner-sso/hooks.js
+            EXTERNAL_FRONTEND_HOOKS_URLS:
+              value: /assets/owner-login.js
+            N8N_ADDITIONAL_NON_UI_ROUTES:
+              value: auth/oidc/
+            SSO_OWNER_EMAIL:
+              valueFrom:
+                secretKeyRef:
+                  name: n8n-owner-sso
+                  key: owner-email
+                  optional: true
+            OIDC_OWNER_SUB:
+              valueFrom:
+                secretKeyRef:
+                  name: n8n-owner-sso
+                  key: owner-sub
+                  optional: true
+            OIDC_ISSUER_URL:
+              valueFrom:
+                secretKeyRef:
+                  name: n8n-owner-sso
+                  key: issuer
+                  optional: true
+            OIDC_CLIENT_ID:
+              valueFrom:
+                secretKeyRef:
+                  name: n8n-owner-sso
+                  key: client-id
+                  optional: true
+            OIDC_CLIENT_SECRET:
+              valueFrom:
+                secretKeyRef:
+                  name: n8n-owner-sso
+                  key: client-secret
+                  optional: true
             N8N_EDITOR_BASE_URL:
               value: https://n8n.whitediver.keenetic.link/
             VUE_APP_URL_BASE_API:
@@ -204,9 +240,15 @@ spec:
             fsGroup: 1000
             runAsNonRoot: true
           extraVolumeMounts:
-                - mountPath: /home/node/.cache
-                  name: n8n-cache
+            - mountPath: /home/node/.cache
+              name: n8n-cache
+            - mountPath: /opt/n8n-owner-sso
+              name: owner-sso
+              readOnly: true
           extraVolumes:
+            - name: owner-sso
+              configMap:
+                name: n8n-owner-sso-v1
             - name: n8n-cache
               ephemeral:
                 volumeClaimTemplate:
