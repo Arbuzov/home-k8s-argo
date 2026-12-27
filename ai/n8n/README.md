@@ -139,9 +139,16 @@ After a full sync of the `n8n` Application, Argo CD runs
 sign-in script, rejection of a callback without state, and the Google
 authorization URL, callback, scopes, PKCE and secure cookie. It stops
 before following the redirect. The expected callback is the URL registered
-in Google, independent of the editor's base URL. Only an interactive login can confirm the
-real Google account, consent screen, client secret and external ingress.
+in Google, independent of the editor's base URL. Only an interactive login
+can confirm the real Google account, consent screen, client secret and
+external ingress.
 Repeat that check after changing Google credentials or the public URL.
+
+The Job runs next to the editor to reuse the exact image already on
+the node. Pulling the full image again on a small worker can exhaust
+the check's three-minute deadline. Reserve 20m CPU and 32 MiB of
+request headroom there. If the chart changes, verify that the editor
+pod still has the labels selected by the Job's affinity.
 
 A failed PostSync check marks the sync as failed and keeps the Job for
 diagnosis. It does not roll back the database or stop the running editor.
