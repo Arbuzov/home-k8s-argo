@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { test } = require('node:test');
+const { setImmediate } = require('node:timers/promises');
 
 test('an unavailable provider leaves the password form untouched', async () => {
   delete process.env.SSO_OWNER_EMAIL;
@@ -28,7 +29,7 @@ test('concurrent login attempts keep independent browser bindings', async t => {
   const oidc = {
     discovery: async () => ({}),
     randomState: randomUUID, randomNonce: randomUUID, randomPKCECodeVerifier: randomUUID,
-    calculatePKCECodeChallenge: async () => 'challenge',
+    calculatePKCECodeChallenge: async () => setImmediate('challenge'),
     buildAuthorizationUrl: (_, { state }) => new URL('https://id.example.test/?state=' + state),
     authorizationCodeGrant: async (_, url, checks) => {
       assert.equal(checks.expectedState, url.searchParams.get('state'));
@@ -47,12 +48,13 @@ test('concurrent login attempts keep independent browser bindings', async t => {
     status(code) { this.code = code; return this; },
     send() {},
   };
-  async function start() {
-    await identity.login({}, res);
-    return { cookies, originalUrl: '/auth/oidc/callback' + new URL(res.location).search };
+  async function start(response = res) {
+    await identity.login({}, response);
+    if (response.code === 429) return;
+    return { cookies, originalUrl: '/auth/oidc/callback' + new URL(response.location).search };
   }
-  const first = await start();
-  const second = await start();
+  const [first, second] = await Promise.all([start({ ...res }), start({ ...res })]);
+  assert.notEqual(first.originalUrl, second.originalUrl);
   assert.equal(Object.keys(cookies).length, 2);
   await assert.rejects(identity.verifiedEmail({ ...first, cookies: {} }, res));
   assert.equal(await identity.verifiedEmail(second, res), 'owner@example.test');
