@@ -1,12 +1,35 @@
 # vikunja
 
-The official Vikunja Helm chart `2.6.0` deploys a Linux ARM64 build of
+The official Vikunja Helm chart `2.7.0` deploys the Linux ARM64 image
+`pr4678-gantt-20261227-1`. It combines the Gantt lanes patch with
 [PR #4678](https://github.com/go-vikunja/vikunja/pull/4678) at
 [583333314](https://github.com/Arbuzov/vikunja/commit/583333314b73df11cf9352bdba47c0a7f5a19f4c).
 The chart takes all application values under `vikunja:`. It joins the image
 repository and tag with a colon, so the tag includes the manifest digest
 to keep restarts on the same build. Update the tag and digest together
 when replacing the image.
+
+## Gantt lanes
+
+This image adds optional label lanes to the frontend of the pinned revision.
+The source patch is at `/usr/share/doc/vikunja/gantt.patch` in the image.
+Apply it with `git apply` at the repository root before building the frontend.
+The server code and database schema are unchanged from the previous image.
+
+Choose **Group by label** in Gantt and select the labels to show. A task
+with several selected labels appears in each matching lane. All copies edit
+the same task. Enable **Show tasks without date** for undated tasks.
+
+To roll back just the lanes, set `vikunja.image.tag` in the Helm values
+to the previous tag and digest below. Keep the repository and the Codex
+protocol setting unchanged.
+
+```text
+pr-4678-583333314@sha256:15f930a240573e378d551058d4bf0fd0fb041d760182efb89cc5d1e5a667f394
+```
+
+After sync, check that the running container's `imageID` matches the
+previous digest and that `/api/v1/info` reports `v2.8.0-554-pr4678-583333314`.
 
 ## Links to Codex threads
 
@@ -23,7 +46,7 @@ This build includes two migrations since v2.8.0. One pads reminder times to
 `HH:MM` and the other indexes `teams.external_id`. Take and verify a fresh
 PostgreSQL dump before upgrading.
 
-**Before rolling back**, pause description edits and automated writers.
+**Before rolling back to the official v2.8.0 image**, pause description edits and automated writers.
 Set `vikunja.controller.replicas: 0` in GitOps and wait for the application
 pod to terminate. Leave CloudNativePG running. Take a fresh PostgreSQL
 dump from `vikunja-pg-rw` and verify that it contains the current
@@ -53,8 +76,11 @@ The application mounts two volumes from the [SMB storage class](../../storage/sm
 - `database` → `/db`, retained from the SQLite setup. The live database is PostgreSQL.
 - `data` → `/app/vikunja/files`, task attachments
 
-The application can use any node except `kube-worker-2`. The affinity rule
-keeps it off that node after container runtime and SMB CSI failures.
+The application excludes two nodes. On `kube-worker-1` the image check
+stalled before container startup and the kubelet health check timed out.
+Remove that exclusion once the node can start a test pod and the kubelet
+responds again. Keep `kube-worker-2` excluded because of earlier container
+runtime and SMB CSI failures. This rule applies only to the application.
 
 Run the application as UID and GID 999. The SMB mount fixes ownership at
 `uid=999,gid=999` with directory mode `0700` and file mode `0600`. The

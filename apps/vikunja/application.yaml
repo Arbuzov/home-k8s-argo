@@ -16,7 +16,7 @@ spec:
         vikunja:
           image:
             repository: docker.io/arbuzov/vikunja
-            tag: "pr-4678-583333314@sha256:15f930a240573e378d551058d4bf0fd0fb041d760182efb89cc5d1e5a667f394"
+            tag: "pr4678-gantt-20261227-1@sha256:7da758f1ad20e376da26c3eb21ee08e2d9e6f1dc5c135060ac2a15e48cdfa850"
 
           affinity:
             nodeAffinity:
@@ -26,6 +26,7 @@ spec:
                       - key: kubernetes.io/hostname
                         operator: NotIn
                         values:
+                          - kube-worker-1
                           - kube-worker-2
 
           podSecurityContext:
