@@ -1,7 +1,7 @@
 # vikunja
 
 The official Vikunja Helm chart `2.7.0` deploys the Linux ARM64 image
-`pr4678-gantt-20261227-1`. It combines the Gantt lanes patch with
+`pr4678-kanban-20261227-1`. It combines the Kanban and Gantt lanes patch with
 [PR #4678](https://github.com/go-vikunja/vikunja/pull/4678) at
 [583333314](https://github.com/Arbuzov/vikunja/commit/583333314b73df11cf9352bdba47c0a7f5a19f4c).
 The chart takes all application values under `vikunja:`. It joins the image
@@ -9,27 +9,35 @@ repository and tag with a colon, so the tag includes the manifest digest
 to keep restarts on the same build. Update the tag and digest together
 when replacing the image.
 
-## Gantt lanes
+## Kanban and Gantt lanes
 
 This image adds optional label lanes to the frontend of the pinned revision.
-The source patch is at `/usr/share/doc/vikunja/gantt.patch` in the image.
+The source patch is at `/usr/share/doc/vikunja/lanes.patch` in the image.
 Apply it with `git apply` at the repository root before building the frontend.
 The server code and database schema are unchanged from the previous image.
 
-Choose **Group by label** in Gantt and select the labels to show. A task
-with several selected labels appears in each matching lane. All copies edit
-the same task. Enable **Show tasks without date** for undated tasks.
+After rollout, verify that `/api/v1/info` reports `v2.8.0-554-pr4678-kanban.1`.
+In Kanban, choose **Group by label** and select one or more labels. Columns
+keep their status buckets. Drag a card between columns in the same lane
+to change its bucket without changing its labels. Turn off grouping to
+edit the columns. Use **All lanes** to clear the label filter.
 
-To roll back just the lanes, set `vikunja.image.tag` in the Helm values
+A task with several selected labels appears in each matching lane and
+opens the same card everywhere. In Gantt, enable **Show tasks without date**
+to include undated tasks.
+
+### Roll back the Kanban lanes
+
+To keep Gantt lanes and remove Kanban lanes, set `vikunja.image.tag` in the Helm values
 to the previous tag and digest below. Keep the repository and the Codex
 protocol setting unchanged.
 
 ```text
-pr-4678-583333314@sha256:15f930a240573e378d551058d4bf0fd0fb041d760182efb89cc5d1e5a667f394
+pr4678-gantt-20261227-1@sha256:7da758f1ad20e376da26c3eb21ee08e2d9e6f1dc5c135060ac2a15e48cdfa850
 ```
 
-After sync, check that the running container's `imageID` matches the
-previous digest and that `/api/v1/info` reports `v2.8.0-554-pr4678-583333314`.
+After this rollback, check that the running container's `imageID` matches the
+previous digest and that `/api/v1/info` reports `v2.8.0-554-pr4678-gantt.1`.
 
 ## Links to Codex threads
 
