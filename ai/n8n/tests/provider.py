@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import secrets
 import ssl
 import threading
@@ -32,7 +33,6 @@ def provider(cert, key):
             pass
 
         def respond(self, **body):
-            import json
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()

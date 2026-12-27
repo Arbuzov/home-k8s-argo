@@ -259,6 +259,77 @@ spec:
                     resources:
                       requests:
                         storage: 2Gi
+        extraTemplateManifests:
+          - |
+            apiVersion: batch/v1
+            kind: Job
+            metadata:
+              name: n8n-owner-login-check
+              namespace: n8n
+              annotations:
+                argocd.argoproj.io/hook: PostSync
+                argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+            spec:
+              activeDeadlineSeconds: 180
+              backoffLimit: 2
+              template:
+                spec:
+                  automountServiceAccountToken: false
+                  restartPolicy: Never
+                  securityContext:
+                    runAsNonRoot: true
+                    runAsUser: 1000
+                    seccompProfile:
+                      type: RuntimeDefault
+                  containers:
+                    - name: check
+                      image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+                      command:
+                        - node
+                        - -e
+                        - |
+                          async function get(path) {
+                            return fetch('http://n8n' + path, { redirect: 'manual', signal: AbortSignal.timeout(12000) });
+                          }
+                          function check(ok, stage) {
+                            if (!ok) throw new Error(stage);
+                          }
+                          async function verify() {
+                            const form = await get('/signin');
+                            check(form.ok && (await form.text()).includes('/assets/owner-login.js'), 'Editor hook missing');
+                            const script = await get('/assets/owner-login.js');
+                            check(script.ok && (await script.text()).includes('Sign in with Google'), 'Google button missing');
+                            const denied = await get('/auth/oidc/callback');
+                            check(denied.status === 302 && denied.headers.get('location') === '/signin?ownerLoginError=1' &&
+                              !denied.headers.has('set-cookie'), 'Invalid callback accepted');
+                            const login = await get('/auth/oidc/login');
+                            check(login.status === 302, 'Login did not redirect');
+                            const url = new URL(login.headers.get('location'), 'http://n8n');
+                            const q = url.searchParams;
+                            check(url.origin + url.pathname === 'https://accounts.google.com/o/oauth2/v2/auth' &&
+                              q.get('client_id')?.endsWith('.apps.googleusercontent.com') &&
+                              q.get('redirect_uri') === 'https://n8n.whitediver.keenetic.link/auth/oidc/callback' &&
+                              q.get('response_type') === 'code' && q.get('scope') === 'openid email' &&
+                              q.get('state') && q.get('nonce') && q.get('code_challenge') &&
+                              q.get('code_challenge_method') === 'S256', 'Unexpected Google authorization request');
+                            const cookie = login.headers.get('set-cookie') || '';
+                            check(cookie.startsWith('__Host-n8n-owner-login-' + q.get('state') + '=') &&
+                              cookie.includes('Secure') && cookie.includes('HttpOnly'), 'Missing login cookie');
+                          }
+                          verify().then(() => console.log('Editor, Google redirect and callback checks passed'))
+                            .catch(error => { console.error(error.message); process.exitCode = 1; });
+                      securityContext:
+                        allowPrivilegeEscalation: false
+                        readOnlyRootFilesystem: true
+                        capabilities:
+                          drop: ["ALL"]
+                      resources:
+                        requests:
+                          cpu: 20m
+                          memory: 48Mi
+                        limits:
+                          cpu: 300m
+                          memory: 128Mi
         extraManifests:
           - apiVersion: apps/v1
             kind: Deployment
