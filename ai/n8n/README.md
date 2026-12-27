@@ -77,13 +77,31 @@ and the existing Personal redirect.
    `sub`, `email` and boolean `email_verified` in the ID token. The callback
    for Google Drive workflow credentials is separate.
 2. Provision Secret `n8n-owner-sso` in namespace `n8n` outside Git.
-   Required keys are `issuer`, `client-id`, `client-secret`, `owner-sub`
-   and `owner-email`. Only main receives these values. Optional Secret
+   In a private directory outside the checkout, prepare one file per
+   value with no trailing newline and run the following command.
+
+   ```sh
+   kubectl --context kubernetes-local -n n8n create secret generic n8n-owner-sso \
+     --from-file=issuer --from-file=client-id --from-file=client-secret \
+     --from-file=owner-email --from-file=owner-sub
+   ```
+
+   Only main receives these values. Optional Secret
    references keep local login available when the Secret is missing.
    Restart main after changing the Secret. Never put client credentials
    in Helm values, the ConfigMap or the shared data volume.
-3. Ensure `n8n-landing` has synced ConfigMap `n8n-owner-sso-v1` before
-   rolling out the main deployment. Chart 2.1.1 includes a checksum of
+3. The two Applications sync independently. Stage the versioned ConfigMap
+   before merging the change that mounts it. On first installation, run
+   the following from the repository root. Argo CD adopts the ConfigMap
+   when `n8n-landing` syncs.
+
+   ```sh
+   kubectl --context kubernetes-local -n n8n create configmap n8n-owner-sso-v1 \
+     --from-file=ai/n8n/landing/hooks.js --from-file=ai/n8n/landing/identity.js \
+     --from-file=ai/n8n/landing/login.js
+   ```
+
+   Chart 2.1.1 includes a checksum of
    all values in the worker and webhook pod templates. Allow a short
    interruption to all three processes and drain running jobs before a
    chart change. When changing the scripts, restart main once the new

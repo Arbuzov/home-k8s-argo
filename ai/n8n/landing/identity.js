@@ -25,7 +25,7 @@ function provider() {
 // One editor process. Restarting it invalidates only unfinished logins.
 const pending = new Map();
 const lifetime = 5 * 60 * 1000;
-const cookieName = '__Host-n8n-owner-login';
+const cookieName = state => '__Host-n8n-owner-login-' + state;
 const cookie = { path: '/', secure: true, httpOnly: true, sameSite: 'lax' };
 
 exports.login = async (_req, res) => {
@@ -46,22 +46,26 @@ exports.login = async (_req, res) => {
   for (const [id, flow] of pending) {
     if (flow.expires <= Date.now()) pending.delete(id);
   }
-  if (pending.size >= 128) pending.delete(pending.keys().next().value);
-  pending.set(key, { state, nonce, verifier, expires: Date.now() + lifetime });
-  res.cookie(cookieName, key, { ...cookie, maxAge: lifetime });
+  if (pending.size >= 128) {
+    res.set('Retry-After', '300').status(429).send('Too many sign-in attempts. Please try again later.');
+    return;
+  }
+  pending.set(state, { key, nonce, verifier, expires: Date.now() + lifetime });
+  res.cookie(cookieName(state), key, { ...cookie, maxAge: lifetime });
   res.redirect(url.href);
 };
 
 exports.verifiedEmail = async (req, res) => {
-  const key = req.cookies?.[cookieName];
-  const flow = pending.get(key);
-  pending.delete(key);
-  res.clearCookie(cookieName, cookie);
-  if (!flow || flow.expires <= Date.now()) throw new Error('Unknown login');
   const url = new URL(callback);
   url.search = new URL(req.originalUrl, callback).search;
+  const state = url.searchParams.get('state');
+  const flow = pending.get(state);
+  if (!flow || req.cookies?.[cookieName(state)] !== flow.key) throw new Error('Unknown login');
+  pending.delete(state);
+  res.clearCookie(cookieName(state), cookie);
+  if (flow.expires <= Date.now()) throw new Error('Expired login');
   const tokens = await oidc.authorizationCodeGrant(await provider(), url, {
-    expectedState: flow.state,
+    expectedState: state,
     expectedNonce: flow.nonce,
     pkceCodeVerifier: flow.verifier,
     idTokenExpected: true,

@@ -19,29 +19,28 @@ function services() {
 }
 
 function setup({ app }) {
+  let script = '';
+  app.get('/assets/owner-login.js', (_req, res) => {
+    res.set('Cache-Control', 'no-store').type('js').send(script);
+  });
   const allowed = process.env.SSO_OWNER_EMAIL?.trim().toLowerCase();
   if (!allowed) throw new Error('Missing owner');
   const { people, auth, mfa } = services();
   const identity = require('./identity.js');
-  const script = readFileSync(__dirname + '/login.js', 'utf8');
-  app.get('/assets/owner-login.js', (_req, res) => {
-    res.set('Cache-Control', 'no-store').type('js').send(script);
-  });
-
-  function endpoint(handler) {
+  function endpoint(stage, handler) {
     return async (req, res) => {
       res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
       try {
         await handler(req, res);
-      } catch {
-        console.warn('[owner-sso] Login refused or provider unavailable');
+      } catch (error) {
+        console.warn('[owner-sso]', stage, reason(error));
         if (!res.headersSent) res.redirect('/signin?ownerLoginError=1');
       }
     };
   }
 
-  app.get('/auth/oidc/login', endpoint(identity.login));
-  app.get('/auth/oidc/callback', endpoint(async (req, res) => {
+  app.get('/auth/oidc/login', endpoint('login', identity.login));
+  app.get('/auth/oidc/callback', endpoint('callback', async (req, res) => {
     const email = await identity.verifiedEmail(req, res);
     if (typeof email !== 'string' || email.toLowerCase() !== allowed) {
       throw new Error('Unexpected identity');
@@ -54,7 +53,18 @@ function setup({ app }) {
     auth.issueCookie(res, person, false);
     res.redirect('/');
   }));
+  script = readFileSync(__dirname + '/login.js', 'utf8');
   console.info('[owner-sso] Login routes registered');
+}
+
+function reason(error) {
+  const safe = ['Missing owner', 'Incompatible n8n', 'Incomplete OIDC configuration',
+    'Unknown login', 'Expired login', 'Unverified owner', 'Unexpected identity', 'Local login required'];
+  if (safe.includes(error?.message)) return error.message;
+  if (typeof error?.code === 'string' && /^(?:OAUTH|ERR|MODULE|ENOENT|ETIMEDOUT)[A-Z0-9_]{0,64}$/.test(error.code)) {
+    return error.code;
+  }
+  return 'Provider or service unavailable';
 }
 
 module.exports = {
@@ -62,8 +72,8 @@ module.exports = {
     ready: [async server => {
       try {
         setup(server);
-      } catch {
-        console.error('[owner-sso] SSO unavailable. Check the configuration and n8n version.');
+      } catch (error) {
+        console.error('[owner-sso] Setup failed:', reason(error));
       }
     }],
   },
