@@ -221,7 +221,7 @@ service's `README.md` has the concrete command):
 | ----------------------- | -------------------------------------------------------------------------------- |
 | `platform/argo-cd`      | `argocd-secret` (admin bcrypt, Google OIDC client ID/secret), `argocd-redis`     |
 | `platform/arc-operator` | `controller-manager` (GitHub PAT)                                                |
-| `ai/n8n`                | `n8n-secrets` (encryption key), `postgres-n8n` (DB creds)                        |
+| `ai/n8n`                | `n8n-secrets` (encryption key), `postgres-n8n` (DB creds), `n8n-owner-sso` (optional [owner OIDC login](ai/n8n/README.md#owner-sign-in-with-openid-connect)) |
 | `ai/litellm`            | `litellm-masterkey` (proxy master key), `litellm-env-secret` (backend API keys, e.g. `NVIDIA_NIM_API_KEY`), `litellm-copilot-token` (GitHub Copilot access token, mounted read-only) |
 | `apps/heimdall`         | `heimdall-postgres` (DB creds)                                                   |
 | `apps/homepage`         | `homepage-secrets` (Argo CD homepage token, Home Assistant LLAT), `homepage-bookmarks` (work-bookmark URLs `HOMEPAGE_VAR_WORK_*`) |

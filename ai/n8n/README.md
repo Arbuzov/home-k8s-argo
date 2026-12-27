@@ -48,9 +48,57 @@ HTTPS explicitly because Keenetic terminates TLS before ingress-nginx.
 Overview remains available at `/home/workflows`. If the personal project
 is recreated, update the project ID in the redirect URL.
 
-The separate `n8n-landing` Application keeps the redirect outside the chart.
-Chart 2.1.1 hashes all Helm values into the worker pod template, so even
-adding an Ingress to `extraManifests` would restart the single worker.
+The separate `n8n-landing` Application manages the redirect and the editor
+login scripts. Changing the redirect alone leaves the n8n processes running.
+
+## Owner sign-in with OpenID Connect
+
+The editor loads [an external hook](landing/hooks.js) adapted from
+[sequring/n8n-oidc](https://github.com/sequring/n8n-oidc/tree/a559a47f6ae453fc457d8ac1b21f1b7f0404125f)
+under the [MIT license](landing/LICENSE.md). It adds a sign-in button beside
+the existing password form. The hook never creates accounts, changes roles,
+or claims a new installation. Only an existing, enabled owner can use it.
+Local MFA users and instances that require MFA must use the regular login.
+The normal form remains available at `/signin?showLogin=true`.
+
+The client uses the image's `openid-client` for discovery, authorization
+code exchange with PKCE and ID token validation, including signature checks.
+Both the subject from the configured issuer and the verified email must
+match the owner. Use the provider's stable subject for this client.
+The editor keeps each login attempt in memory for up to five minutes and
+binds it to a secure host-only cookie. This assumes one editor replica.
+After a restart, start a fresh sign-in. Successful login returns to `/`
+and the existing Personal redirect.
+
+1. Register a dedicated Google web client with issuer
+   `https://accounts.google.com` and the exact callback
+   `https://n8n.whitediver.keenetic.link/auth/oidc/callback` and scopes
+   `openid email`. The provider must support PKCE S256 and include
+   `sub`, `email` and boolean `email_verified` in the ID token. The callback
+   for Google Drive workflow credentials is separate.
+2. Provision Secret `n8n-owner-sso` in namespace `n8n` outside Git.
+   Required keys are `issuer`, `client-id`, `client-secret`, `owner-sub`
+   and `owner-email`. Only main receives these values. Optional Secret
+   references keep local login available when the Secret is missing.
+   Restart main after changing the Secret. Never put client credentials
+   in Helm values, the ConfigMap or the shared data volume.
+3. Ensure `n8n-landing` has synced ConfigMap `n8n-owner-sso-v1` before
+   rolling out the main deployment. Chart 2.1.1 includes a checksum of
+   all values in the worker and webhook pod templates. Allow a short
+   interruption to all three processes and drain running jobs before a
+   chart change. When changing the scripts, restart main once the new
+   ConfigMap has synced. The hook is loaded at startup.
+4. Verify `[owner-sso] Login routes registered`, a redirect from
+   `/auth/oidc/login` to the expected issuer's authorization endpoint,
+   rejection of a callback without state, and both login methods.
+   Confirm the owner can still open Personal and no new person was created.
+   Recheck on an isolated instance before version upgrades. The hook uses
+   n8n's internal `PersonRepository`, `MfaService` and `AuthService`.
+
+To disable SSO, remove the hook environment variables and the
+`owner-sso` mount and volume from main, then sync and verify password
+login before removing the ConfigMap. Disabling the provider alone does
+not revoke existing n8n sessions.
 
 ## Required out-of-band secrets
 
