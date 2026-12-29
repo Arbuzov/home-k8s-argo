@@ -1,7 +1,7 @@
 # vikunja
 
 The official Vikunja Helm chart `2.7.0` deploys the Linux ARM64 image
-`pr4678-kanban-20261227-1`. It combines the Kanban and Gantt lanes patch with
+`pr4678-kanban-20261229-2`. It combines the Kanban and Gantt lanes patch with
 [PR #4678](https://github.com/go-vikunja/vikunja/pull/4678) at
 [583333314](https://github.com/Arbuzov/vikunja/commit/583333314b73df11cf9352bdba47c0a7f5a19f4c).
 The chart takes all application values under `vikunja:`. It joins the image
@@ -16,15 +16,28 @@ The source patch is at `/usr/share/doc/vikunja/lanes.patch` in the image.
 Apply it with `git apply` at the repository root before building the frontend.
 The server code and database schema are unchanged from the previous image.
 
-After rollout, verify that `/api/v1/info` reports `v2.8.0-554-pr4678-kanban.1`.
-In Kanban, choose **Group by label** and select one or more labels. Columns
-keep their status buckets. Drag a card between columns in the same lane
-to change its bucket without changing its labels. Turn off grouping to
-edit the columns. Use **All lanes** to clear the label filter.
+After rollout, verify that `/api/v1/info` reports `v2.8.0-554-pr4678-kanban.2`.
+On a Kanban board, open **Filters**, check **Group by label**, and select
+**Show results**. Moving a card between columns in the same lane keeps its
+labels. A card with several labels appears in each matching lane. Turn off
+grouping to edit columns. In Gantt, enable **Show tasks without date** to
+include undated tasks.
 
-A task with several selected labels appears in each matching lane and
-opens the same card everywhere. In Gantt, enable **Show tasks without date**
-to include undated tasks.
+The browser remembers filters and collapsed lanes for each server, account
+and view. Search text and filter expressions remain in local storage after
+logout. Use **Clear Filters** before signing out on a shared computer.
+A link with explicit filters takes precedence over saved values. **All lanes**
+clears just the lane selection. Expanding a collapsed lane is independent
+of clearing filters.
+
+### Roll back filter persistence
+
+Set `vikunja.image.tag` to the following value to keep both kinds of lanes
+and restore the previous Kanban toolbar.
+
+```text
+pr4678-kanban-20261227-1@sha256:83cab41790dd6944b7bbd4ebb3fa18baeec058345e3094ff920c5bd68981e428
+```
 
 ### Roll back the Kanban lanes
 
