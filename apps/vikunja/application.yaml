@@ -16,7 +16,7 @@ spec:
         vikunja:
           image:
             repository: docker.io/arbuzov/vikunja
-            tag: "pr4678-kanban-20261227-1@sha256:83cab41790dd6944b7bbd4ebb3fa18baeec058345e3094ff920c5bd68981e428"
+            tag: "pr4678-kanban-20261229-2@sha256:444cbaa8a1d68a936a5dc90e0422ff65a0a9845361828c2f76c678169f49e404"
 
           affinity:
             nodeAffinity:
