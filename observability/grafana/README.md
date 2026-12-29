@@ -8,10 +8,9 @@ so no manual `kubectl apply`. Runs in `project: default` (destination namespace
 
 ## Chart version
 
-Pinned to `10.5.14` (Grafana 12.3.1). Only the very latest `10.5.15` carries
-`deprecated: true` upstream and it ships the same app as `10.5.14`, so the
-newest *non-deprecated* release is pinned — one below the deprecated tip. Bump
-`targetRevision` to move it.
+Pinned to `10.5.15` (Grafana 12.3.1). This chart carries `deprecated: true`
+upstream and ships the same Grafana version as `10.5.14`. Bump
+`targetRevision` to change the chart version.
 
 ## Dashboards — not provisioned from git
 
@@ -133,8 +132,13 @@ If you ever re-enable either, raise the liveness budget in the same commit.
 
 - `https://dev.whitediver.keenetic.link/grafana` (nginx ingress,
   `serve_from_sub_path`, `ssl-redirect: false`).
-- Google OAuth with `auto_login`. `allowed_domains` restricts sign-in to
-  `whitediver.com`.
+- Google OAuth uses `auto_login` and PKCE. Grafana checks `allowed_domains`
+  at sign-in.
+- `auth.google.use_refresh_token: false` stops Grafana from asking Google for
+  `access_type=offline` and `prompt=consent` on every login. Google can still
+  ask for consent on first use or when permissions change. Grafana now
+  relies on its own session lifetime. Revoking access at Google alone won't
+  end an active Grafana session, so revoke it in Grafana for immediate logout.
 - **No `hosted_domain`.** It was briefly set to the Grafana hostname
   (`grafana.whitediver.keenetic.link`), which Grafana passes to Google as the
   `hd=` param — Google then pre-filled that bogus hostname as the `@…` email
@@ -181,9 +185,9 @@ kubectl --context kubernetes-local apply -f grafana-oauth.secret.yaml
 > only the *location* of the secret moves, not the value. The PVC
 > (`persistence.enabled: true`) is never pruned, so `grafana.db` (users,
 > dashboards, the manually-set admin password) survives the rollout. Adding the
-> env changes the Deployment spec, so the pod **does** roll automatically (unlike
-> a pure `grafana.ini` edit, which needs a manual
-> `kubectl -n grafana rollout restart deploy/grafana`). If the order is botched
+> env changes the Deployment spec, so the pod rolls automatically. Chart
+> `10.5.15` also includes `checksum/config` in the pod template, so editing
+> `grafana.ini` triggers a rollout too. If the order is botched
 > (manifest synced, Secret missing), recovery is *not* instant — kubelet retries
 > on backoff (up to ~5 min); force it with
 > `kubectl --context kubernetes-local -n grafana delete pod -l app.kubernetes.io/name=grafana`.
