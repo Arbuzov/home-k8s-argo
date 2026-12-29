@@ -101,6 +101,7 @@ spec:
             token_url: https://accounts.google.com/o/oauth2/token
             allowed_domains: "whitediver.com dev.whitediver.keenetic.link grafana.whitediver.keenetic.link"
             use_pkce: true
+            use_refresh_token: false
             skip_org_role_sync: true
   destination:
     server: https://kubernetes.default.svc
