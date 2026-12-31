@@ -10,7 +10,7 @@ spec:
   sources:
     - repoURL: https://charts.jeffresc.dev
       chart: esphome
-      targetRevision: 0.2.3
+      targetRevision: 0.2.4
       helm:
         values: |
           image:
