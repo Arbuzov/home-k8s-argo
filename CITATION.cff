@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as shown below."
+title: "home-k8s-argo"
+authors:
+  - family-names: "Arbuzov"
+    given-names: "Sergey"
+repository-code: "https://github.com/Arbuzov/home-k8s-argo"
+url: "https://github.com/Arbuzov/home-k8s-argo"
+license: "MIT"
